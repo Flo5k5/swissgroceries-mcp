@@ -12,6 +12,7 @@ import {
 } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
+import { catalogLanguage, type SwissLanguage } from '../../services/language.js';
 import { LidlCampaignGroupsSchema, LidlCampaignSchema, LidlSearchResponseSchema } from './schemas.js';
 
 function classify(e: unknown): AdapterError {
@@ -43,13 +44,16 @@ export class LidlAdapter implements StoreAdapter {
     perStorePricing: false,
   };
 
-  private cache: Partial<CampaignCache> = {};
+  // Keyed by language: the leaflet is localized, so a fr and a de load are
+  // distinct payloads that must not share a cache slot.
+  private cache = new Map<SwissLanguage, CampaignCache>();
 
-  private async loadCampaigns(): Promise<any[]> {
-    if (this.cache.campaigns && this.cache.expires && Date.now() < this.cache.expires) {
-      return this.cache.campaigns;
+  private async loadCampaigns(language: SwissLanguage): Promise<CampaignCache> {
+    const cached = this.cache.get(language);
+    if (cached && Date.now() < cached.expires) {
+      return cached;
     }
-    const rawGroups = await lidlFetch('digital-leaflet.lidlplus.com', '/api/v1/CH/campaignGroups');
+    const rawGroups = await lidlFetch('digital-leaflet.lidlplus.com', '/api/v1/CH/campaignGroups', undefined, false, language);
     const groupsParsed = LidlCampaignGroupsSchema.safeParse(rawGroups);
     if (!groupsParsed.success) {
       throw Object.assign(new Error('schema_mismatch'), {
@@ -62,20 +66,21 @@ export class LidlAdapter implements StoreAdapter {
     const ids: string[] = campaignRefs.map((c: any) => c.id ?? c.campaignId).filter(Boolean);
     const rawCampaigns = await Promise.all(
       ids.slice(0, 5).map((id) =>
-        lidlFetch('digital-leaflet.lidlplus.com', `/api/v1/CH/campaigns/${id}`).catch(() => null),
+        lidlFetch('digital-leaflet.lidlplus.com', `/api/v1/CH/campaigns/${id}`, undefined, false, language).catch(() => null),
       ),
     );
     const validCampaigns = rawCampaigns.filter(Boolean).filter((raw) => {
       const cp = LidlCampaignSchema.safeParse(raw);
       return cp.success;
     });
-    this.cache = {
+    const entry: CampaignCache = {
       campaigns: validCampaigns,
       // Real campaign shape: campaign.products (array of product objects)
       products: validCampaigns.flatMap((c: any) => c.products ?? c.items ?? []),
       expires: Date.now() + 30 * 60 * 1000,
     };
-    return this.cache.campaigns!;
+    this.cache.set(language, entry);
+    return entry;
   }
 
   async searchProducts(q: SearchQuery): Promise<AdapterResult<NormalizedProduct[]>> {
@@ -145,13 +150,14 @@ export class LidlAdapter implements StoreAdapter {
   }
 
   async getPromotions(q: PromotionQuery): Promise<AdapterResult<NormalizedPromotion[]>> {
-    // NOTE: German-only. Promotions come from the lidlplus.com digital-leaflet
-    // API, which serves the weekly flyer in German with no locale parameter — so
-    // q.language can't be honoured here. Localized results are search-only (the
-    // web storefront API); the flyer would need a different endpoint to localize.
+    // Localized: the digital-leaflet API translates campaign titles AND product
+    // names by Accept-Language (bare ISO code — see lidlFetch). The campaign
+    // payload already carries the right-language names, so normalizePromotion
+    // reads a single title field and needs no language argument itself.
     try {
-      await this.loadCampaigns();
-      let promos = (this.cache.products ?? []).map(normalizePromotion);
+      const language = catalogLanguage(q.language);
+      const { products } = await this.loadCampaigns(language);
+      let promos = products.map(normalizePromotion);
       if (q.query) {
         const needle = q.query.toLowerCase();
         promos = promos.filter((p) => p.productName.toLowerCase().includes(needle));

@@ -5,7 +5,15 @@ import {
   parseKeyfacts, normalizeSearchProduct, extractLdJsonProduct, normalizeLdJsonProduct,
 } from '../../src/adapters/lidl/normalize.js';
 import { localeForLanguage, pageLocaleForLanguage } from '../../src/adapters/lidl/client.js';
+// Mock only the HTTP layer for the getPromotions path (which goes through
+// lidlFetch → httpJson) so we can assert the localized request the adapter
+// builds. getProduct uses raw fetch (stubbed per-test below) and is unaffected.
+vi.mock('../../src/util/http.js', async (importActual) => ({
+  ...(await importActual<typeof import('../../src/util/http.js')>()),
+  httpJson: vi.fn(),
+}));
 import { LidlAdapter } from '../../src/adapters/lidl/index.js';
+import { httpJson } from '../../src/util/http.js';
 import {
   LidlProductSchema, LidlCampaignSchema, LidlCampaignGroupsSchema, LidlSearchResponseSchema,
 } from '../../src/adapters/lidl/schemas.js';
@@ -396,5 +404,60 @@ describe('lidl LidlAdapter.getProduct (storefront method + fetch mapping)', () =
     const r = await new LidlAdapter().getProduct('10055483');
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('unavailable');
+  });
+});
+
+describe('lidl LidlAdapter.getPromotions (localized via Accept-Language)', () => {
+  const mock = vi.mocked(httpJson);
+
+  // The leaflet API translates BOTH campaign titles and product names by the
+  // Accept-Language header, so the mock returns a language-appropriate name
+  // based on the header the adapter actually sent.
+  const nameFor = (lang: string) =>
+    lang === 'fr' ? 'Anneaux de calmar' : lang === 'it' ? 'Anelli di calamaro' : 'Tintenfischringe';
+  const wire = () => {
+    mock.mockReset();
+    mock.mockImplementation((url: unknown, opts: any) => {
+      const lang = opts?.init?.headers?.['Accept-Language'] ?? 'de';
+      if (String(url).includes('campaignGroups')) {
+        return Promise.resolve({ groups: [{ campaigns: [{ id: 'C1' }] }] });
+      }
+      return Promise.resolve({ id: 'C1', products: [{ id: 'p1', title: nameFor(lang), mainPrice: { price: 2.5, oldPrice: 3 } }] });
+    });
+  };
+
+  it('sends the bare ISO language on Accept-Language and in the cache key', async () => {
+    wire();
+    const r = await new LidlAdapter().getPromotions({ language: 'fr' });
+    expect(r.ok).toBe(true);
+    // Every leaflet request went out in French (never a stray German fetch).
+    for (const [, opts] of mock.mock.calls as [unknown, any][]) {
+      expect(opts.init.headers['Accept-Language']).toBe('fr');
+      expect(opts.cacheKey).toMatch(/^lidl:fr:/); // bare 'fr', not 'fr-CH'/'fr_CH'
+    }
+    if (r.ok) expect(r.data[0].productName).toBe('Anneaux de calmar');
+  });
+
+  it('defaults to the German leaflet when no language is given', async () => {
+    wire();
+    const r = await new LidlAdapter().getPromotions({});
+    expect((mock.mock.calls[0][1] as any).init.headers['Accept-Language']).toBe('de');
+    if (r.ok) expect(r.data[0].productName).toBe('Tintenfischringe');
+  });
+
+  it('caches per language: a de load is not served the fr cache, and a repeat fr load hits cache', async () => {
+    wire();
+    const a = new LidlAdapter();
+    const fr = await a.getPromotions({ language: 'fr' });
+    const afterFr = mock.mock.calls.length;
+    // Different language slot → must issue its own requests, in German.
+    const de = await a.getPromotions({ language: 'de' });
+    expect(mock.mock.calls.length).toBeGreaterThan(afterFr);
+    // Repeat fr → served from the in-memory per-language cache, no new requests.
+    const beforeSecondFr = mock.mock.calls.length;
+    await a.getPromotions({ language: 'fr' });
+    expect(mock.mock.calls.length).toBe(beforeSecondFr);
+    if (fr.ok) expect(fr.data[0].productName).toBe('Anneaux de calmar');
+    if (de.ok) expect(de.data[0].productName).toBe('Tintenfischringe');
   });
 });

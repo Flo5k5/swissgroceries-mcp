@@ -1,14 +1,16 @@
 import { httpJson } from '../../util/http.js';
+import type { SwissLanguage } from '../../services/language.js';
 
 const UA = 'LidlSocialInternacional/16.47.15 (com.lidl.eci.lidl.plus; build:1445; iOS 26.3.1) Alamofire/5.10.2';
 
+// Accept-Language is injected per request (see lidlFetch): the digital-leaflet
+// API localizes its campaigns by that header.
 const HEADERS: Record<string, string> = {
   'User-Agent': UA,
   'Brand': 'Apple',
   'App': 'com.lidl.eci.lidl.plus',
   'Operating-System': 'iOS',
   'App-Version': '16.47.15',
-  'Accept-Language': 'DE',
   'Accept': '*/*',
 };
 
@@ -17,14 +19,19 @@ export async function lidlFetch(
   path: string,
   params?: Record<string, string>,
   noCache = false,
+  language: SwissLanguage = 'de',
 ): Promise<any> {
   let urlStr = `https://${host}${path}`;
   if (params && Object.keys(params).length > 0) {
     urlStr += '?' + new URLSearchParams(params).toString();
   }
   return httpJson(urlStr, {
-    cacheKey: noCache ? undefined : `lidl:${urlStr}`,
-    init: { headers: HEADERS },
+    // Language is part of the cache key so a French request can't be served a
+    // cached German leaflet. The digital-leaflet API keys off Accept-Language
+    // with a BARE ISO code ('fr'/'it'/'de'): 'fr-CH'/'fr_CH' silently fall back
+    // to German — a subtlety SwissLanguage already gives us for free.
+    cacheKey: noCache ? undefined : `lidl:${language}:${urlStr}`,
+    init: { headers: { ...HEADERS, 'Accept-Language': language } },
   });
 }
 
