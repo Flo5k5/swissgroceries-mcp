@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  parseSize, normalizeProduct, normalizeStore, normalizePromotion,
-  parseKeyfacts, normalizeSearchProduct,
+  parseSize, normalizeStore, normalizePromotion,
+  parseKeyfacts, normalizeSearchProduct, extractLdJsonProduct, normalizeLdJsonProduct,
 } from '../../src/adapters/lidl/normalize.js';
-import { localeForLanguage } from '../../src/adapters/lidl/client.js';
+import { localeForLanguage, pageLocaleForLanguage } from '../../src/adapters/lidl/client.js';
+import { LidlAdapter } from '../../src/adapters/lidl/index.js';
 import {
   LidlProductSchema, LidlCampaignSchema, LidlCampaignGroupsSchema, LidlSearchResponseSchema,
 } from '../../src/adapters/lidl/schemas.js';
@@ -17,46 +18,6 @@ describe('lidl parseSize', () => {
   it('handles 6er', () => expect(parseSize('6er')).toEqual({ value: 6, unit: 'piece' }));
   it('returns undefined for no match', () => expect(parseSize('keine Angabe')).toBeUndefined());
   it('returns undefined for undefined input', () => expect(parseSize(undefined)).toBeUndefined());
-});
-
-describe('lidl normalizeProduct', () => {
-  it('produces chain=lidl with unitPrice (mainPrice format)', () => {
-    const p = normalizeProduct({
-      id: '10091030_10050172',
-      title: 'Milch',
-      mainPrice: { price: 1.5, oldPrice: 1.8 },
-      subtitle: '1L',
-    } as any);
-    expect(p.chain).toBe('lidl');
-    expect(p.id).toBe('10091030_10050172');
-    expect(p.price.current).toBeCloseTo(1.5);
-    expect(p.price.regular).toBeCloseTo(1.8);
-    expect(p.price.currency).toBe('CHF');
-    expect(p.unitPrice?.value).toBeCloseTo(1.5);
-    expect(p.unitPrice?.per).toBe('l');
-  });
-
-  it('derives swiss-made tag from name', () => {
-    const p = normalizeProduct({ id: '1', title: 'Schweizer Käse', mainPrice: { price: 3 } } as any);
-    expect(p.tags).toContain('swiss-made');
-  });
-
-  it('falls back to imageUrls array (product detail format)', () => {
-    const url = 'https://example.com/img.jpg';
-    const p = normalizeProduct({ id: '1', title: 'Test', imageUrls: [url], mainPrice: { price: 1 } } as any);
-    expect(p.imageUrl).toBe(url);
-  });
-
-  it('uses imageUrl when present (campaign list format)', () => {
-    const url = 'https://example.com/img.jpg';
-    const p = normalizeProduct({ id: '1', title: 'Test', imageUrl: url, mainPrice: { price: 1 } } as any);
-    expect(p.imageUrl).toBe(url);
-  });
-
-  it('omits empty brand string', () => {
-    const p = normalizeProduct({ id: '1', title: 'Test', brand: '', mainPrice: { price: 1 } } as any);
-    expect(p.brand).toBeUndefined();
-  });
 });
 
 describe('lidl normalizeStore', () => {
@@ -159,6 +120,92 @@ describe('lidl localeForLanguage', () => {
   it('maps de -> de_CH', () => expect(localeForLanguage('de')).toBe('de_CH'));
   it('falls back en -> de_CH (no Swiss English locale)', () => expect(localeForLanguage('en')).toBe('de_CH'));
   it('falls back undefined -> de_CH', () => expect(localeForLanguage(undefined)).toBe('de_CH'));
+});
+
+describe('lidl pageLocaleForLanguage (hyphen form for the product page)', () => {
+  it('maps to the hyphenated locale', () => {
+    expect(pageLocaleForLanguage('fr')).toBe('fr-CH');
+    expect(pageLocaleForLanguage('it')).toBe('it-CH');
+    expect(pageLocaleForLanguage('de')).toBe('de-CH');
+    expect(pageLocaleForLanguage('en')).toBe('de-CH');
+    expect(pageLocaleForLanguage(undefined)).toBe('de-CH');
+  });
+});
+
+describe('lidl extractLdJsonProduct', () => {
+  const wrap = (json: string) => `<html><head><script type="application/ld+json">${json}</script></head></html>`;
+
+  it('pulls the Product block out of a page', () => {
+    const html = wrap(JSON.stringify({ '@type': 'Product', name: 'X', sku: '1' }));
+    expect(extractLdJsonProduct(html)?.name).toBe('X');
+  });
+
+  it('finds the Product among several ld+json blocks (array or Organization)', () => {
+    const html =
+      `<script type="application/ld+json">${JSON.stringify({ '@type': 'Organization', name: 'Lidl' })}</script>` +
+      `<script type="application/ld+json">${JSON.stringify([{ '@type': 'BreadcrumbList' }, { '@type': 'Product', name: 'Y', sku: '2' }])}</script>`;
+    expect(extractLdJsonProduct(html)?.sku).toBe('2');
+  });
+
+  it('skips a malformed block without throwing and returns null when no Product', () => {
+    const html = `<script type="application/ld+json">{ not json </script>` +
+      `<script type="application/ld+json">${JSON.stringify({ '@type': 'Organization' })}</script>`;
+    expect(extractLdJsonProduct(html)).toBeNull();
+  });
+});
+
+describe('lidl normalizeLdJsonProduct', () => {
+  const ld = {
+    '@type': 'Product',
+    name: 'Viande hachée de bœuf allégée, pack de 2 XXL',
+    sku: '10055483',
+    brand: { name: 'QUALITÉ SUISSE' },
+    description: '<ul> <li>Origine: Suisse</li> <li>2 x 400 g</li> <li>100 g = 1.87</li> </ul>',
+    image: ['https://img.example/x.png'],
+    offers: [{ price: 14.99, priceCurrency: 'CHF', availability: 'https://schema.org/InStoreOnly', url: 'https://www.lidl.ch/p/fr-CH/x/p10055483' }],
+    url: 'https://www.lidl.ch/p/fr-CH/x/p10055483',
+  };
+
+  it('maps the ld+json Product to a NormalizedProduct, keyfacts included', () => {
+    const p = normalizeLdJsonProduct(ld as any);
+    expect(p.chain).toBe('lidl');
+    expect(p.id).toBe('10055483'); // sku == the storefront item id search returns
+    expect(p.name).toContain('Viande hachée');
+    expect(p.brand).toBe('QUALITÉ SUISSE');
+    expect(p.price).toEqual({ current: 14.99, currency: 'CHF' });
+    expect(p.size).toEqual({ value: 800, unit: 'g' });
+    expect(p.unitPrice).toEqual({ value: 18.7, per: 'kg' });
+    expect(p.availability).toBe('store-only');
+    expect(p.imageUrl).toBe('https://img.example/x.png');
+    expect(p.productUrl).toContain('/p/fr-CH/');
+  });
+
+  it('accepts a single offer object (not just an array) and a string brand', () => {
+    const p = normalizeLdJsonProduct({ '@type': 'Product', name: 'Milch', sku: '9', brand: 'LIDL', offers: { price: 1.5, priceCurrency: 'CHF' } } as any);
+    expect(p.brand).toBe('LIDL');
+    expect(p.price.current).toBeCloseTo(1.5);
+  });
+
+  it('never maps a generic InStock to both (Lidl CH has no online shop)', () => {
+    const p = normalizeLdJsonProduct({ '@type': 'Product', name: 'X', sku: '5', offers: { price: 2, availability: 'https://schema.org/InStock' } } as any);
+    expect(p.availability).toBe('store-only');
+  });
+
+  it('maps an explicit OnlineOnly token to online', () => {
+    const p = normalizeLdJsonProduct({ '@type': 'Product', name: 'X', sku: '6', offers: { price: 2, availability: 'OnlineOnly' } } as any);
+    expect(p.availability).toBe('online');
+  });
+
+  it('coerces a string price ("14.99") to a number (ld+json ships price as text)', () => {
+    const p = normalizeLdJsonProduct({ '@type': 'Product', name: 'X', sku: '7', offers: { price: '14.99', priceCurrency: 'CHF' } } as any);
+    expect(p.price.current).toBe(14.99);
+    expect(typeof p.price.current).toBe('number');
+  });
+
+  it('falls back to 0 for a non-numeric price string rather than NaN', () => {
+    const p = normalizeLdJsonProduct({ '@type': 'Product', name: 'X', sku: '8', offers: { price: 'Prix sur demande' } } as any);
+    expect(p.price.current).toBe(0);
+  });
 });
 
 describe('lidl parseKeyfacts', () => {
@@ -301,5 +348,53 @@ describe('lidl normalizeSearchProduct (real fixture)', () => {
       expect(p.price.regular).toBeUndefined();
       expect(p.promotion).toBeUndefined();
     }
+  });
+});
+
+// The storefront method itself — the reason for the rewrite. getProduct now keys
+// on the storefront item id via the product page and maps a missing page to
+// not-found (ok(null)), not an error. Stub fetch (repo convention, see
+// aligro.test.ts / util/http.test.ts) to drive the HTTP status without network.
+function htmlResponse(html: string, status = 200): Response {
+  return { ok: status >= 200 && status < 300, status, url: 'https://www.lidl.ch/', text: async () => html } as unknown as Response;
+}
+
+describe('lidl LidlAdapter.getProduct (storefront method + fetch mapping)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const page = (ld: object) =>
+    `<!doctype html><html><head><script type="application/ld+json">${JSON.stringify(ld)}</script></head><body></body></html>`;
+
+  it('returns ok(product) when the page carries a ld+json Product', async () => {
+    const ld = { '@type': 'Product', name: 'Viande hachée', sku: '10055483', offers: { price: 14.99, priceCurrency: 'CHF', availability: 'https://schema.org/InStoreOnly' } };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse(page(ld))));
+    const r = await new LidlAdapter().getProduct('10055483', 'fr');
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.data?.id).toBe('10055483');
+      expect(r.data?.price.current).toBe(14.99);
+    }
+  });
+
+  it('maps a 404 page to ok(null) (unknown id is not-found, not an error)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse('<html>not found</html>', 404)));
+    const r = await new LidlAdapter().getProduct('does-not-exist');
+    expect(r).toEqual({ ok: true, data: null });
+  });
+
+  it('returns ok(null) when the page has no ld+json Product block', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse('<html><body>no schema here</body></html>')));
+    const r = await new LidlAdapter().getProduct('10055483');
+    expect(r).toEqual({ ok: true, data: null });
+  });
+
+  it('surfaces a 5xx as an err (retries exhausted, unavailable — not a false not-found)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse('<html>boom</html>', 500)));
+    // Squeeze the built-in backoff so the retry loop doesn't stall the test;
+    // stubGlobal (not spyOn) so the shared afterEach restores it.
+    vi.stubGlobal('setTimeout', ((fn: () => void) => { fn(); return 0; }) as unknown as typeof setTimeout);
+    const r = await new LidlAdapter().getProduct('10055483');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('unavailable');
   });
 });

@@ -3,8 +3,13 @@ import type {
   NormalizedProduct, NormalizedStore, NormalizedPromotion,
   SearchQuery, StoreQuery, PromotionQuery,
 } from '../types.js';
-import { lidlFetch, lidlSearchFetch, localeForLanguage } from './client.js';
-import { normalizeProduct, normalizeSearchProduct, normalizeStore, normalizePromotion } from './normalize.js';
+import {
+  lidlFetch, lidlSearchFetch, localeForLanguage, lidlProductPageFetch, pageLocaleForLanguage,
+} from './client.js';
+import {
+  normalizeSearchProduct, normalizeStore, normalizePromotion,
+  extractLdJsonProduct, normalizeLdJsonProduct,
+} from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
 import { LidlCampaignGroupsSchema, LidlCampaignSchema, LidlSearchResponseSchema } from './schemas.js';
@@ -101,16 +106,15 @@ export class LidlAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(
-    id: string,
-    _language?: 'de' | 'fr' | 'it' | 'en',
-  ): Promise<AdapterResult<NormalizedProduct | null>> {
-    // German-only: product detail comes from the lidlplus.com leaflet API, which
-    // has no locale parameter. Localized data is search-only (the web storefront
-    // API); `_language` is accepted for interface parity but can't be honoured.
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
+    // Localized product detail via the web storefront: `/p/{locale}/x/p{id}`
+    // resolves by item id and carries a schema.org ld+json Product. This keys on
+    // the SAME item ids as searchProducts — the leaflet lidlplus.com API keys
+    // products differently and can't answer a storefront id.
     try {
-      const r = await lidlFetch('digital-leaflet.lidlplus.com', `/api/v1/CH/products/${encodeURIComponent(id)}`);
-      return ok(r ? normalizeProduct(r) : null);
+      const html = await lidlProductPageFetch(pageLocaleForLanguage(language), id);
+      const ld = extractLdJsonProduct(html);
+      return ok(ld ? normalizeLdJsonProduct(ld) : null);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
       if (/404/.test(msg)) return ok(null);

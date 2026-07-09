@@ -27,75 +27,15 @@ export function parseSize(text: string | undefined): { value: number; unit: Unit
   return undefined;
 }
 
-// Real Lidl API uses mainPrice.price / mainPrice.oldPrice (not price.price)
-// Products in the campaign list don't have weight or validFrom/validUntil fields.
-// Size is parsed from subtitle or additionalInfo if present.
+// Leaflet campaign products use mainPrice.price / mainPrice.oldPrice (not
+// price.price), and carry no weight or validFrom/validUntil fields. Only
+// normalizePromotion consumes this now.
 interface LidlMainPrice {
   price?: number;
   oldPrice?: number;
   symbol?: string;
 }
 
-interface LidlProductRaw {
-  id?: string;
-  title?: string;
-  subtitle?: string;
-  brand?: string;
-  // Campaign-list products use mainPrice, not price
-  mainPrice?: LidlMainPrice;
-  // Legacy / plan draft field — not present in real fixtures
-  price?: { price?: number; oldPrice?: number; currency?: string };
-  // Product detail uses imageUrls (array); campaign list uses imageUrl (string)
-  imageUrl?: string;
-  imageUrls?: string[];
-  additionalInfo?: string;
-  description?: string;
-  validFrom?: string;
-  validUntil?: string;
-  // Lidl's API explicitly distinguishes online vs in-store inventory.
-  // Most current responses are isStore-only — Lidl Schweiz doesn't run
-  // an online shop, just a digital flyer. Surface this so consumers
-  // know not to offer a 'buy now' CTA for the product.
-  isOnline?: boolean;
-  isStore?: boolean;
-}
-
-export function normalizeProduct(raw: LidlProductRaw): NormalizedProduct {
-  const name = raw.title ?? '';
-
-  // Size: try subtitle first, then additionalInfo, then description
-  const sizeText = raw.subtitle || raw.additionalInfo || raw.description;
-  const size = parseSize(sizeText);
-
-  // Price: real API uses mainPrice block; fall back to plan-draft price block
-  const current = raw.mainPrice?.price ?? raw.price?.price ?? 0;
-  const regular = raw.mainPrice?.oldPrice ?? raw.price?.oldPrice;
-
-  // Map Lidl's two booleans into our normalized availability enum.
-  // Defensive on undefined — old fixture data without the flags falls
-  // through to availability=undefined (caller treats as 'unknown').
-  let availability: 'online' | 'store-only' | 'both' | undefined;
-  if (raw.isOnline === true && raw.isStore === true) availability = 'both';
-  else if (raw.isOnline === true) availability = 'online';
-  else if (raw.isStore === true) availability = 'store-only';
-
-  const p: NormalizedProduct = {
-    chain: 'lidl',
-    id: raw.id ?? '',
-    name,
-    brand: raw.brand || undefined,
-    size,
-    price: { current, regular, currency: 'CHF' },
-    tags: deriveLidlTags(name),
-    imageUrl: raw.imageUrl ?? raw.imageUrls?.[0],
-    availability,
-    promotion: raw.validUntil ? { endsAt: raw.validUntil } : undefined,
-    raw,
-  };
-  p.unitPrice = computeUnitPrice(current, size);
-  annotateMultipack(p);
-  return p;
-}
 
 // ---------------------------------------------------------------------------
 // Web storefront search API (/q/api/search) — full catalogue, localized.
@@ -273,6 +213,94 @@ export function normalizeSearchProduct(data: LidlSearchData): NormalizedProduct 
   p.unitPrice = unitPrice ?? computeUnitPrice(current, size);
   annotateMultipack(p);
   return p;
+}
+
+// ---------------------------------------------------------------------------
+// Product-detail page (schema.org ld+json). The web storefront renders detail
+// server-side; the reliable machine-readable slice is the
+// <script type="application/ld+json"> Product block. Its `sku` is the same
+// item id search returns, so getProduct stays consistent with searchProducts.
+// ---------------------------------------------------------------------------
+
+interface LdJsonOffer {
+  // schema.org serializes price as "Number or Text"; JSON-LD in the wild very
+  // often ships it as a string ("14.99"), so the type has to admit both.
+  price?: number | string;
+  priceCurrency?: string;
+  availability?: string;
+  url?: string;
+}
+
+interface LdJsonProduct {
+  name?: string;
+  sku?: string;
+  brand?: { name?: string } | string;
+  description?: string;
+  image?: string | string[];
+  offers?: LdJsonOffer | LdJsonOffer[];
+  url?: string;
+}
+
+/** Pull the first schema.org Product out of a page's ld+json blocks. Malformed
+ *  or non-Product blocks are skipped; returns null when none is present. */
+export function extractLdJsonProduct(html: string): LdJsonProduct | null {
+  // Tolerate extra attributes on the tag (nonce, data-*, crossorigin) and either
+  // quote style — a strict `type="…"`-only match would silently miss the block
+  // on a CSP-hardened response and make getProduct return a false "not found".
+  for (const m of html.matchAll(/<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(m[1]);
+    } catch {
+      continue;
+    }
+    const blocks = Array.isArray(parsed) ? parsed : [parsed];
+    const product = blocks.find((b): b is LdJsonProduct => !!b && (b as any)['@type'] === 'Product');
+    if (product) return product;
+  }
+  return null;
+}
+
+export function normalizeLdJsonProduct(p: LdJsonProduct): NormalizedProduct {
+  const offer = Array.isArray(p.offers) ? p.offers[0] : p.offers;
+  // getProduct is an explicit lookup of a caller-supplied id, so — unlike
+  // searchProducts, which drops price-less noise — we surface the product even
+  // when no price is published (0), rather than turning it into a false null.
+  // Coerce, since ld+json commonly ships price as a string ("14.99"): a raw
+  // string would violate NormalizedProduct.price.current: number and break
+  // downstream cross-chain ranking; a non-numeric one falls back to 0.
+  const rawPrice = typeof offer?.price === 'string' ? Number(offer.price) : offer?.price;
+  const current = Number.isFinite(rawPrice) ? (rawPrice as number) : 0;
+  const name = p.name ?? '';
+  const brand = typeof p.brand === 'string' ? p.brand : p.brand?.name;
+  const { size, unitPrice } = parseKeyfacts(p.description, current);
+
+  // schema.org availability is an "InStoreOnly" / "OnlineOnly" / "InStock" URL or
+  // bare token. Lidl Schweiz runs no online shop, so anything that isn't
+  // EXPLICITLY online is store-only — a generic "InStock" must NOT become 'both'
+  // (it would advertise an online availability that doesn't exist and diverge
+  // from searchProducts for the same item id).
+  const av = offer?.availability ?? '';
+  let availability: 'online' | 'store-only' | 'both' | undefined;
+  if (/OnlineOnly/i.test(av)) availability = 'online';
+  else if (/InStore|InStock/i.test(av)) availability = 'store-only';
+
+  const product: NormalizedProduct = {
+    chain: 'lidl',
+    id: String(p.sku ?? ''),
+    name,
+    brand: brand || undefined,
+    size,
+    price: { current, currency: 'CHF' },
+    tags: deriveLidlTags(name),
+    imageUrl: Array.isArray(p.image) ? p.image[0] : p.image,
+    productUrl: offer?.url ?? p.url,
+    availability,
+    raw: p,
+  };
+  product.unitPrice = unitPrice ?? computeUnitPrice(current, size);
+  annotateMultipack(product);
+  return product;
 }
 
 // Real Lidl store API (v2/CH) uses storeKey, locality, postalCode, address (flat)

@@ -72,3 +72,46 @@ export async function lidlSearchFetch(locale: LidlLocale, query: string): Promis
     },
   });
 }
+
+// The product-detail page uses the hyphen locale form (fr-CH), unlike the search
+// API's underscore form (fr_CH).
+export type LidlPageLocale = 'de-CH' | 'fr-CH' | 'it-CH';
+
+export function pageLocaleForLanguage(language?: 'de' | 'fr' | 'it' | 'en'): LidlPageLocale {
+  return localeForLanguage(language).replace('_', '-') as LidlPageLocale;
+}
+
+/**
+ * Fetch a product-detail page as HTML. Localized product detail has no clean JSON
+ * API (it is server-rendered), but `/p/{locale}/x/p{id}` resolves by item id
+ * alone — the slug segment is ignored and the server redirects to the canonical
+ * localized URL — so the caller only needs the id search_products already
+ * returns. The machine-readable slice is the schema.org ld+json Product block;
+ * the caller extracts it. Throws `HTTP <status>` on a non-2xx so the adapter can
+ * map 404 → not-found.
+ */
+export async function lidlProductPageFetch(
+  locale: LidlPageLocale,
+  id: string,
+  retries = 3,
+  backoffMs = 250,
+): Promise<string> {
+  const url = `https://www.lidl.ch/p/${locale}/x/p${encodeURIComponent(id)}`;
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': WEB_UA, Accept: 'text/html,application/xhtml+xml' },
+        redirect: 'follow',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.text();
+    } catch (e) {
+      lastErr = e;
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/HTTP 4\d\d/.test(msg)) throw e; // permanent client error (incl. 404) — don't retry
+      if (attempt < retries) await new Promise((r) => setTimeout(r, backoffMs * 2 ** attempt));
+    }
+  }
+  throw lastErr;
+}
