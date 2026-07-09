@@ -3,12 +3,12 @@ import type {
   NormalizedProduct, NormalizedStore, NormalizedPromotion,
   SearchQuery, StoreQuery, PromotionQuery,
 } from '../types.js';
-import { aligroSearchRaw } from './client.js';
+import { aligroSearchRaw, aligroProductRaw } from './client.js';
 import { normalizeProduct, normalizePromotion, type AligroLang } from './normalize.js';
 import { ALIGRO_STORES } from './markets.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
-import { AligroSearchContainerSchema } from './schemas.js';
+import { AligroSearchContainerSchema, AligroArticleSchema } from './schemas.js';
 
 function classify(e: unknown): AdapterError {
   const msg = e instanceof Error ? e.message : String(e);
@@ -24,8 +24,10 @@ function classify(e: unknown): AdapterError {
  * Aligro publishes prices online ONLY for items currently "en action" (weekly
  * promotions); regular catalogue prices are in-store only. The adapter is
  * therefore strongest on promotions and returns priced items from search;
- * out-of-action items are dropped (no price to expose). Uniquely, Aligro can
- * surface NEXT week's promotions via the client's `nextWeek` option.
+ * out-of-action items are dropped there (no price to expose). getProduct is the
+ * exception: an explicit id lookup surfaces the localized detail even for an
+ * out-of-action article (price 0, in-store only). Uniquely, Aligro can surface
+ * NEXT week's promotions via the client's `nextWeek` option.
  *
  * Store search is answered from a static list of Aligro's fixed cash & carry
  * network (see markets.ts): the chain has no store API with geo, but its market
@@ -37,7 +39,7 @@ export class AligroAdapter implements StoreAdapter {
   readonly chain = 'aligro' as const;
   readonly capabilities = {
     productSearch: true, // returns only in-action (priced) items
-    productDetail: false, // no per-SKU JSON endpoint carrying a price
+    productDetail: true, // /produits/{sku} data island, localized by path
     storeSearch: true, // static market network, ZIP-resolved coordinates
     promotions: true, // core strength: keyword-scoped weekly promotions
     perStoreStock: false,
@@ -65,11 +67,28 @@ export class AligroAdapter implements StoreAdapter {
   }
 
   async getProduct(
-    _id: string,
-    _language?: 'de' | 'fr' | 'it' | 'en',
+    id: string,
+    language?: 'de' | 'fr' | 'it' | 'en',
   ): Promise<AdapterResult<NormalizedProduct | null>> {
-    // Aligro has no per-SKU JSON detail endpoint carrying a price.
-    return ok(null);
+    try {
+      // The detail page resolves by sku alone (slug is cosmetic) and is
+      // localized by path — see aligroProductRaw. Aligro serves fr/de only;
+      // anything else (incl. an omitted language) falls back to French — a
+      // deliberate deviation from the interface's German default, since Aligro
+      // is a French-speaking-Switzerland chain (same as its searchProducts).
+      const lang: AligroLang = language === 'de' ? 'de' : 'fr';
+      const raw = await aligroProductRaw(id, language);
+      if (raw == null) return ok(null);
+      const parsed = AligroArticleSchema.safeParse(raw);
+      if (!parsed.success) {
+        return err({ code: 'schema_mismatch', sample: JSON.stringify(raw).slice(0, 500) });
+      }
+      // requirePrice:false — surface the article's detail even when it has no
+      // online price (out of action); price.current is then 0 (in-store only).
+      return ok(normalizeProduct(parsed.data, lang, { requirePrice: false }));
+    } catch (e) {
+      return err(classify(e));
+    }
   }
 
   async searchStores(q: StoreQuery): Promise<AdapterResult<NormalizedStore[]>> {

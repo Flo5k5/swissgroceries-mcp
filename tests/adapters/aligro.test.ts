@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs';
 import {
   normalizeProduct, normalizePromotion, parseSize,
 } from '../../src/adapters/aligro/normalize.js';
-import { buildAligroSearchRequest, aligroSearchRaw } from '../../src/adapters/aligro/client.js';
+import {
+  buildAligroSearchRequest, aligroSearchRaw,
+  buildAligroProductRequest, aligroProductRaw,
+} from '../../src/adapters/aligro/client.js';
 import {
   AligroArticleSchema, AligroSearchContainerSchema,
 } from '../../src/adapters/aligro/schemas.js';
@@ -310,5 +313,105 @@ describe('aligro aligroSearchRaw (redirect guard)', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse(html, 'https://www.aligro.ch/recherche?q=boeuf')));
     const raw = (await aligroSearchRaw('boeuf', { language: 'fr' })) as any;
     expect(raw.total_items).toBe(0);
+  });
+});
+
+describe('aligro buildAligroProductRequest (locale routing by path)', () => {
+  it('French resolves to the root /produits path with a placeholder slug', () => {
+    const { url, acceptLanguage } = buildAligroProductRequest('407914-PAK', 'fr');
+    expect(url).toBe('https://www.aligro.ch/produits/407914-PAK/x');
+    expect(acceptLanguage).toMatch(/^fr-CH/);
+  });
+
+  it('German resolves to /de/produkte with a German Accept-Language', () => {
+    const { url, acceptLanguage } = buildAligroProductRequest('407914-PAK', 'de');
+    expect(url).toBe('https://www.aligro.ch/de/produkte/407914-PAK/x');
+    expect(acceptLanguage).toMatch(/^de-CH/);
+  });
+
+  it('Italian and unspecified fall back to the French path (Aligro offers no IT)', () => {
+    expect(buildAligroProductRequest('X', 'it').url).toContain('/produits/');
+    expect(buildAligroProductRequest('X').url).toContain('/produits/');
+  });
+});
+
+// A product-detail page carries one article under <product-detail data="...">,
+// HTML-entity-encoded. Encode & first, then ", to mirror the real page and the
+// client's decodeEntities.
+function productPage(article: object, url: string, status = 200): Response {
+  const encoded = JSON.stringify(article).replace(/&/g, '&amp;').replace(/"/g, '&quot;');
+  const html = `<product-detail data="${encoded}"></product-detail>`;
+  return { ok: status >= 200 && status < 300, status, url, text: async () => html } as unknown as Response;
+}
+
+const detailPricedArticle = {
+  id: 64867, sKU: '407914-PAK',
+  translations: { fr: { description: 'Café Royal Espresso 36x', brand: 'Café Royal', weightVolume: '36 pièces' } },
+  mainArticleDetailPrice: { salesPriceTTC: 14.5, discountPriceTTC: 10.2, unitPrice: 9.94, discountRatePrivate: 0.29655 },
+  href: { self: 'https://www.aligro.ch/produits/407914-PAK/capsules' },
+};
+const detailUnpricedArticle = {
+  id: 999, sKU: '450700-PAK',
+  translations: { fr: { description: 'Café Moulu Grand Kafa Gold 500 gr', weightVolume: '500 g' } },
+  mainArticleDetailPrice: null,
+  href: { self: 'https://www.aligro.ch/produits/450700-PAK/cafe-moulu' },
+};
+
+describe('aligro aligroProductRaw + AligroAdapter.getProduct', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('returns the in-action article with both current and regular price', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(productPage(detailPricedArticle, 'https://www.aligro.ch/produits/407914-PAK/capsules')));
+    const r = await new AligroAdapter().getProduct('407914-PAK', 'fr');
+    expect(r.ok).toBe(true);
+    if (r.ok && r.data) {
+      expect(r.data.id).toBe('407914-PAK');
+      expect(r.data.price).toEqual({ current: 10.2, regular: 14.5, currency: 'CHF' });
+    }
+  });
+
+  it('surfaces an out-of-action article with price 0 and no unit price (in-store only)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(productPage(detailUnpricedArticle, 'https://www.aligro.ch/produits/450700-PAK/cafe-moulu')));
+    const r = await new AligroAdapter().getProduct('450700-PAK', 'fr');
+    expect(r.ok).toBe(true);
+    if (r.ok && r.data) {
+      expect(r.data.name).toContain('Café Moulu');
+      expect(r.data.price).toEqual({ current: 0, currency: 'CHF' });
+      expect(r.data.unitPrice).toBeUndefined();
+    }
+  });
+
+  it('maps a 404 detail page to ok(null) (unknown sku is not-found, not an error)', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(productPage({}, 'https://www.aligro.ch/produits/BOGUS/x', 404)));
+    const r = await new AligroAdapter().getProduct('BOGUS');
+    expect(r).toEqual({ ok: true, data: null });
+  });
+
+  it('surfaces a German article when the /de/produkte path is preserved', async () => {
+    const bilingual = {
+      ...detailPricedArticle,
+      translations: {
+        fr: { description: 'Café Royal Espresso 36x' },
+        de: { description: 'Café Royal Kaffeekapseln Espresso 36x' },
+      },
+    };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(productPage(bilingual, 'https://www.aligro.ch/de/produkte/407914-PAK/cafe-royal-kaffeekapseln')));
+    const r = await new AligroAdapter().getProduct('407914-PAK', 'de');
+    expect(r.ok).toBe(true);
+    if (r.ok && r.data) expect(r.data.name).toBe('Café Royal Kaffeekapseln Espresso 36x'); // guard passed + de block read
+  });
+
+  it('errors (schema_mismatch) when a 200 page carries no product-detail island', async () => {
+    // Not ok(null): a real unknown sku 404s. A 200 without the island means the
+    // page shape broke (anti-bot / renamed tag) and must be visible, not silent.
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse('<html><body>no island</body></html>', 'https://www.aligro.ch/produits/X/x')));
+    const r = await new AligroAdapter().getProduct('X');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('schema_mismatch');
+  });
+
+  it('throws language_redirect when a German detail request loses the /de/produkte path', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(productPage(detailPricedArticle, 'https://www.aligro.ch/produits/407914-PAK/capsules')));
+    await expect(aligroProductRaw('407914-PAK', 'de')).rejects.toThrow(/language_redirect/);
   });
 });

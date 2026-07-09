@@ -76,14 +76,29 @@ function group(a: AligroArticle, lang: AligroLang): string | undefined {
 
 /**
  * Aligro only publishes a price for articles currently "en action" (on
- * promotion): `mainArticleDetailPrice` is null otherwise. Because
- * NormalizedProduct.price is mandatory, this returns null for un-priced
- * (out-of-action) articles and the adapter drops them. That is the honest
- * consequence of Aligro not exposing regular prices online.
+ * promotion): `mainArticleDetailPrice` is null otherwise, since Aligro does not
+ * expose regular prices online.
+ *
+ * By default (requirePrice), an un-priced article returns null and the adapter
+ * drops it — the right behaviour for search/promotions, which only want priced
+ * hits. `getProduct` passes requirePrice:false: an explicit id lookup should
+ * still surface the article's localized detail (name, size, brand, origin,
+ * image) even with no online price, so it sets `price.current` to 0 (price
+ * available in-store only) rather than swallowing the product.
  */
-export function normalizeProduct(a: AligroArticle, lang: AligroLang = 'fr'): NormalizedProduct | null {
+export function normalizeProduct(
+  a: AligroArticle,
+  lang: AligroLang = 'fr',
+  opts: { requirePrice?: boolean } = {},
+): NormalizedProduct | null {
+  const requirePrice = opts.requirePrice ?? true;
   const p = a.mainArticleDetailPrice;
-  if (!p || p.discountPriceTTC == null) return null;
+  // Aligro's only meaningful online price is the action price (discountPriceTTC).
+  // A bare salesPriceTTC without a discount isn't an in-action price, so it is
+  // deliberately NOT used as `current` — the same reason search drops it. Live,
+  // an out-of-action article has the whole price object null anyway.
+  const current = p?.discountPriceTTC ?? null;
+  if (requirePrice && current == null) return null;
 
   const f = tr(a, lang);
   const name = f.description ?? f.advertisingText ?? '';
@@ -96,7 +111,10 @@ export function normalizeProduct(a: AligroArticle, lang: AligroLang = 'fr'): Nor
     name,
     brand: f.brand ?? undefined,
     size,
-    price: { current: p.discountPriceTTC, regular: p.salesPriceTTC ?? undefined, currency: 'CHF' },
+    price:
+      current != null
+        ? { current, regular: p?.salesPriceTTC ?? undefined, currency: 'CHF' }
+        : { current: 0, currency: 'CHF' },
     tags: deriveAligroTags([name, f.brand, f.origin, g]),
     category: g ? [g] : undefined,
     imageUrl: pickImage(a),
@@ -105,17 +123,21 @@ export function normalizeProduct(a: AligroArticle, lang: AligroLang = 'fr'): Nor
       a.article?.articleGroup?.code != null && g
         ? { id: String(a.article.articleGroup.code), name: g }
         : undefined,
-    promotion: p.discountRatePrivate
-      ? { description: `-${Math.round(p.discountRatePrivate * 100)}%` }
-      : undefined,
+    promotion:
+      current != null && p?.discountRatePrivate
+        ? { description: `-${Math.round(p.discountRatePrivate * 100)}%` }
+        : undefined,
     raw: a,
   };
 
-  // Prefer Aligro's own unit price when present; otherwise derive from size.
-  product.unitPrice =
-    p.unitPrice != null
-      ? { value: p.unitPrice, per: unitPer(a.quantityLabelForUnitPrice) }
-      : computeUnitPrice(p.discountPriceTTC, size);
+  // A unit price only makes sense with a price: prefer Aligro's own, else derive
+  // it from size. An un-priced (out-of-action) article carries none.
+  if (current != null) {
+    product.unitPrice =
+      p?.unitPrice != null
+        ? { value: p.unitPrice, per: unitPer(a.quantityLabelForUnitPrice) }
+        : computeUnitPrice(current, size);
+  }
   annotateMultipack(product);
   return product;
 }

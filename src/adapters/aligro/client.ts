@@ -12,6 +12,9 @@ const UA =
 // We fetch the search HTML and extract that island. Only /api/markets/ is a
 // real JSON endpoint.
 const ISLAND_RX = /<articles-pagination\b[^>]*\spagination="([^"]*)"/;
+// The product-detail page carries a single article under a <product-detail
+// data="..."> tag, HTML-entity-encoded like the search island.
+const DETAIL_ISLAND_RX = /<product-detail\b[^>]*\sdata="([^"]*)"/;
 
 function decodeEntities(s: string): string {
   return s
@@ -99,6 +102,56 @@ export async function aligroSearchRaw(query: string, opts: AligroSearchOpts = {}
 
   const m = ISLAND_RX.exec(html);
   if (!m) throw new Error('island_not_found: <articles-pagination> data island missing');
+  return JSON.parse(decodeEntities(m[1]));
+}
+
+/**
+ * Aligro localizes the product-detail page by URL PATH too, mirroring search:
+ * French at `/produits/{sku}/{slug}`, German at `/de/produkte/{sku}/{slug}`. The
+ * slug is cosmetic — the server resolves by sku alone and 302-redirects to the
+ * canonical localized slug — so a placeholder ('x') is enough, which is all the
+ * caller has (search only returns the sku). German additionally needs the
+ * `Accept-Language: de` header. Italian is not offered → French. Pure function
+ * so the routing is unit-testable without the network.
+ */
+export function buildAligroProductRequest(
+  sku: string,
+  language?: 'de' | 'fr' | 'it' | 'en',
+): { url: string; acceptLanguage: string } {
+  const german = language === 'de';
+  const segment = german ? '/de/produkte/' : '/produits/';
+  const url = BASE + segment + encodeURIComponent(sku) + '/x';
+  return { url, acceptLanguage: german ? 'de-CH,de;q=0.9' : 'fr-CH,fr;q=0.9' };
+}
+
+/**
+ * Fetch an Aligro product-detail page and return the decoded <product-detail
+ * data="..."> island (one raw article), or null when the sku has no detail page
+ * (a genuine 404). Throws on other network/HTTP errors; for German, if the
+ * server dropped the localized path (so a German request never silently gets a
+ * French payload); and `island_not_found` when a 200 page carries no island —
+ * that can't be a real "not found" (those 404), so it signals an anti-bot wall
+ * or a renamed tag and must surface as schema_mismatch, not a silent null that
+ * would make every getProduct return nothing without a trace.
+ */
+export async function aligroProductRaw(
+  sku: string,
+  language?: 'de' | 'fr' | 'it' | 'en',
+): Promise<unknown | null> {
+  const { url, acceptLanguage } = buildAligroProductRequest(sku, language);
+  let html: string;
+  let finalUrl: string;
+  try {
+    ({ text: html, finalUrl } = await fetchText(url, acceptLanguage));
+  } catch (e) {
+    if (e instanceof Error && /HTTP 404/.test(e.message)) return null;
+    throw e;
+  }
+  if (language === 'de' && !finalUrl.includes('/de/produkte')) {
+    throw new Error(`language_redirect: Aligro dropped the German product path (landed on ${finalUrl})`);
+  }
+  const m = DETAIL_ISLAND_RX.exec(html);
+  if (!m) throw new Error('island_not_found: <product-detail> data island missing');
   return JSON.parse(decodeEntities(m[1]));
 }
 
