@@ -21,7 +21,10 @@ export const AligroPriceSchema = z
   })
   .passthrough();
 
-const TranslationFrSchema = z
+// One per-language block. Aligro serves the same shape under `fr` and `de`
+// (the localized search path decides which languages are populated), so the
+// schema is language-agnostic despite the field names.
+const TranslationSchema = z
   .object({
     description: z.string().nullable().optional(),
     advertisingText: z.string().nullable().optional(),
@@ -44,7 +47,10 @@ export const AligroArticleSchema = z
           .object({
             code: z.number().optional(),
             translations: z
-              .object({ fr: z.object({ wording: z.string().optional() }).passthrough().optional() })
+              .object({
+                fr: z.object({ wording: z.string().optional() }).passthrough().optional(),
+                de: z.object({ wording: z.string().optional() }).passthrough().optional(),
+              })
               .passthrough()
               .optional(),
           })
@@ -53,7 +59,10 @@ export const AligroArticleSchema = z
       })
       .passthrough()
       .optional(),
-    translations: z.object({ fr: TranslationFrSchema.optional() }).passthrough().optional(),
+    translations: z
+      .object({ fr: TranslationSchema.optional(), de: TranslationSchema.optional() })
+      .passthrough()
+      .optional(),
     quantityLabelForUnitPrice: z.string().nullable().optional(),
     href: z.object({ self: z.string().optional() }).passthrough().optional(),
     images: z.object({ main: z.record(z.string()).optional() }).passthrough().optional(),

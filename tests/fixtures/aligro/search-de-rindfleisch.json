@@ -1,0 +1,209 @@
+{
+  "current_page_number": 1,
+  "items_per_page": 48,
+  "total_items": 11,
+  "items": [
+    {
+      "id": 9604,
+      "quantityUnit": {
+        "code": "KG",
+        "number": 1
+      },
+      "quantityUnitBase": {
+        "code": "KG"
+      },
+      "article": {
+        "articleNumber": 60579,
+        "articleGroup": {
+          "code": 1110,
+          "translations": {
+            "de": {
+              "wording": "Rind"
+            }
+          },
+          "level": 1,
+          "href": {
+            "self": "https://www.aligro.ch/de/aktionen/1110-rind"
+          }
+        }
+      },
+      "translations": {
+        "de": {
+          "description": "Rinds-Fleisch z. Schnetzeln min. Gastro",
+          "advertisingText": "Rindfleisch Gastro frisch",
+          "additionalDesignation": "zum Schnetzeln à la Minute",
+          "brand": null,
+          "weightVolume": null,
+          "packaging": null,
+          "origin": "aus der Schweiz/Deutschland/Österreich",
+          "quantityLabel": null
+        },
+        "fr": {
+          "description": "Viande de Boeuf pour Emincer",
+          "advertisingText": "Viande de bœuf frais",
+          "additionalDesignation": "pour émincé à la minute",
+          "brand": null,
+          "weightVolume": null,
+          "packaging": null,
+          "origin": "de Suisse/Allemagne/Autriche",
+          "quantityLabel": null
+        }
+      },
+      "frozen": false,
+      "displayType": "ArticleDetail",
+      "sKU": "60579-KG",
+      "weightSellable": true,
+      "alcoholCategory": false,
+      "tobaccoCategory": false,
+      "href": {
+        "self": "https://www.aligro.ch/de/produkte/60579-KG/rindfleisch-gastro-frisch-aus-der-schweiz-deutschland-osterreich-zum-schnetzeln-a-la-minute",
+        "category": "https://www.aligro.ch/de/aktionen/1110-rind"
+      },
+      "images": {
+        "main": {
+          "image/webp": "https://www.aligro.ch/media/cache/article_thumbnail/uploads/articles/605/60579_FR_1.webp",
+          "image/jpeg": "https://www.aligro.ch/media/cache/article_thumbnail_jpeg/uploads/articles/605/60579_FR_1.jpeg"
+        },
+        "all": [
+          {
+            "image/webp": "https://www.aligro.ch/media/cache/article_thumbnail/uploads/articles/605/60579_FR_1.webp",
+            "image/jpeg": "https://www.aligro.ch/media/cache/article_thumbnail_jpeg/uploads/articles/605/60579_FR_1.jpeg"
+          }
+        ]
+      },
+      "quantityWordingLegacy": "kg",
+      "packagingLabel": null,
+      "packagingLabelPro": null,
+      "quantityUnitBaseLabel": "kg",
+      "quantityUnitBaseLabelPro": "kg",
+      "quantityUnitBaseWording": "kg",
+      "quantityUnitBaseWordingPro": "kg",
+      "quantityLabelForUnitPrice": "kg",
+      "quantityLabelForFullPrice": "kg",
+      "quantityLabelForDetail": "kg",
+      "canAddToCart": true,
+      "hasAlertConfigured": false,
+      "canManageAlerts": false,
+      "canConfigureAlerts": false,
+      "availability": true,
+      "mainArticleDetailPrice": {
+        "market": {
+          "id": 15,
+          "code": 0
+        },
+        "nextWeek": false,
+        "promoCode": "B",
+        "public": true,
+        "salesPriceTTC": 23.6,
+        "salesPriceHT": 23,
+        "discountPriceTTC": 17.4,
+        "discountPriceHT": 16.96,
+        "unitPrice": 16.96,
+        "discountRatePrivate": 0.2627,
+        "discountRatePro": 0.2627,
+        "visible": true
+      }
+    },
+    {
+      "id": 107623,
+      "quantityUnit": {
+        "code": "KG",
+        "number": 1
+      },
+      "quantityUnitBase": {
+        "code": "KG"
+      },
+      "article": {
+        "articleNumber": 454245,
+        "articleGroup": {
+          "code": 1110,
+          "translations": {
+            "de": {
+              "wording": "Rind"
+            }
+          },
+          "level": 1,
+          "href": {
+            "self": "https://www.aligro.ch/de/aktionen/1110-rind"
+          }
+        }
+      },
+      "translations": {
+        "de": {
+          "description": "Rinds-Fleisch für Tatar Limousin",
+          "advertisingText": "Limousin Rindfleisch frisch für Tatar",
+          "additionalDesignation": null,
+          "brand": null,
+          "weightVolume": null,
+          "packaging": null,
+          "origin": "aus der Schweiz",
+          "quantityLabel": null
+        },
+        "fr": {
+          "description": "Viande de Boeuf pour Tartare Limousin",
+          "advertisingText": "Viande de bœuf Limousin frais pour tartare",
+          "additionalDesignation": null,
+          "brand": null,
+          "weightVolume": null,
+          "packaging": null,
+          "origin": "de Suisse",
+          "quantityLabel": null
+        }
+      },
+      "frozen": false,
+      "displayType": "ArticleDetail",
+      "sKU": "454245-KG",
+      "weightSellable": true,
+      "alcoholCategory": false,
+      "tobaccoCategory": false,
+      "href": {
+        "self": "https://www.aligro.ch/de/produkte/454245-KG/limousin-rindfleisch-frisch-fur-tatar-aus-der-schweiz",
+        "category": "https://www.aligro.ch/de/aktionen/1110-rind"
+      },
+      "images": {
+        "main": {
+          "image/webp": "https://www.aligro.ch/media/cache/article_thumbnail/uploads/articles/454/454245_FR_1.webp",
+          "image/jpeg": "https://www.aligro.ch/media/cache/article_thumbnail_jpeg/uploads/articles/454/454245_FR_1.jpeg"
+        },
+        "all": [
+          {
+            "image/webp": "https://www.aligro.ch/media/cache/article_thumbnail/uploads/articles/454/454245_FR_1.webp",
+            "image/jpeg": "https://www.aligro.ch/media/cache/article_thumbnail_jpeg/uploads/articles/454/454245_FR_1.jpeg"
+          }
+        ]
+      },
+      "quantityWordingLegacy": "kg",
+      "packagingLabel": null,
+      "packagingLabelPro": null,
+      "quantityUnitBaseLabel": "kg",
+      "quantityUnitBaseLabelPro": "kg",
+      "quantityUnitBaseWording": "kg",
+      "quantityUnitBaseWordingPro": "kg",
+      "quantityLabelForUnitPrice": "kg",
+      "quantityLabelForFullPrice": "kg",
+      "quantityLabelForDetail": "kg",
+      "canAddToCart": true,
+      "hasAlertConfigured": false,
+      "canManageAlerts": false,
+      "canConfigureAlerts": false,
+      "availability": true,
+      "mainArticleDetailPrice": {
+        "market": {
+          "id": 15,
+          "code": 0
+        },
+        "nextWeek": false,
+        "promoCode": "B",
+        "public": true,
+        "salesPriceTTC": 29,
+        "salesPriceHT": 28.27,
+        "discountPriceTTC": 24.5,
+        "discountPriceHT": 23.88,
+        "unitPrice": 23.88,
+        "discountRatePrivate": 0.1552,
+        "discountRatePro": 0.1552,
+        "visible": true
+      }
+    }
+  ]
+}

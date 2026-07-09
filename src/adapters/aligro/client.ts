@@ -22,15 +22,20 @@ function decodeEntities(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
-async function fetchText(url: string, retries = 3, backoffMs = 250): Promise<string> {
+async function fetchText(
+  url: string,
+  acceptLanguage: string,
+  retries = 3,
+  backoffMs = 250,
+): Promise<{ text: string; finalUrl: string }> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
+        headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml', 'Accept-Language': acceptLanguage },
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.text();
+      return { text: await res.text(), finalUrl: res.url };
     } catch (e) {
       lastErr = e;
       const msg = e instanceof Error ? e.message : String(e);
@@ -46,6 +51,32 @@ export interface AligroSearchOpts {
   nextWeek?: boolean;
   /** 1-based page number. Aligro serves 48 items per page. */
   page?: number;
+  /**
+   * Content language. Aligro serves French (the default `/recherche` path) and
+   * German (`/de/suche`). Any other value — including Italian, which Aligro does
+   * not offer — falls back to French.
+   */
+  language?: 'de' | 'fr' | 'it' | 'en';
+}
+
+/**
+ * Aligro localizes search by URL PATH, not a query param: French lives at the
+ * root `/recherche`, German at `/de/suche` (same `q` / `nextWeek` / `page`
+ * params). The German path additionally REQUIRES an `Accept-Language: de` header
+ * — without it the server language-redirects to `/actions` and drops the query.
+ * Italian is not offered (the `/it/…` search paths 404), so it maps to French.
+ * Kept as a pure function so the routing can be unit-tested without the network.
+ */
+export function buildAligroSearchRequest(
+  query: string,
+  opts: AligroSearchOpts = {},
+): { url: string; acceptLanguage: string } {
+  const german = opts.language === 'de';
+  const url = new URL(BASE + (german ? '/de/suche' : '/recherche'));
+  url.searchParams.set('q', query);
+  if (opts.nextWeek) url.searchParams.set('nextWeek', 'true');
+  if (opts.page && opts.page > 1) url.searchParams.set('page', String(opts.page));
+  return { url: url.toString(), acceptLanguage: german ? 'de-CH,de;q=0.9' : 'fr-CH,fr;q=0.9' };
 }
 
 /**
@@ -55,12 +86,17 @@ export interface AligroSearchOpts {
  * adapter can surface schema_mismatch / unavailable.
  */
 export async function aligroSearchRaw(query: string, opts: AligroSearchOpts = {}): Promise<unknown> {
-  const url = new URL(BASE + '/recherche');
-  url.searchParams.set('q', query);
-  if (opts.nextWeek) url.searchParams.set('nextWeek', 'true');
-  if (opts.page && opts.page > 1) url.searchParams.set('page', String(opts.page));
+  const { url, acceptLanguage } = buildAligroSearchRequest(query, opts);
+  const { text: html, finalUrl } = await fetchText(url, acceptLanguage);
 
-  const html = await fetchText(url.toString());
+  // German search must stay on `/de/suche`. If the server language-redirected
+  // anyway (e.g. header ignored), finalUrl lands on `/actions` and the island
+  // holds the whole promo catalogue rather than our query — fail loudly instead
+  // of silently returning thousands of irrelevant items.
+  if (opts.language === 'de' && !finalUrl.includes('/de/suche')) {
+    throw new Error(`language_redirect: Aligro dropped the German search path (landed on ${finalUrl})`);
+  }
+
   const m = ISLAND_RX.exec(html);
   if (!m) throw new Error('island_not_found: <articles-pagination> data island missing');
   return JSON.parse(decodeEntities(m[1]));

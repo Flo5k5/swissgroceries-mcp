@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
   normalizeProduct, normalizePromotion, parseSize,
 } from '../../src/adapters/aligro/normalize.js';
+import { buildAligroSearchRequest, aligroSearchRaw } from '../../src/adapters/aligro/client.js';
 import {
   AligroArticleSchema, AligroSearchContainerSchema,
 } from '../../src/adapters/aligro/schemas.js';
@@ -152,7 +153,7 @@ describe('aligro normalize fixture', () => {
     const items: any[] = container.items ?? [];
     expect(items.length).toBeGreaterThan(0);
 
-    const products = items.map(normalizeProduct).filter((p) => p !== null);
+    const products = items.map((a) => normalizeProduct(a)).filter((p) => p !== null);
     const pricedCount = items.filter((a) => a.mainArticleDetailPrice).length;
     expect(products.length).toBe(pricedCount);
     for (const p of products) {
@@ -177,5 +178,137 @@ describe('aligro schemas (zod validation)', () => {
     const r = AligroSearchContainerSchema.safeParse(raw);
     expect(r.success).toBe(true);
     if (r.success) expect(Array.isArray(r.data.items)).toBe(true);
+  });
+});
+
+describe('aligro buildAligroSearchRequest (localized routing)', () => {
+  it('routes German to /de/suche with a German Accept-Language', () => {
+    const { url, acceptLanguage } = buildAligroSearchRequest('rindfleisch', { language: 'de' });
+    expect(url).toContain('/de/suche');
+    expect(url).toContain('q=rindfleisch');
+    expect(acceptLanguage).toMatch(/^de-CH/);
+  });
+
+  it('routes French to the root /recherche', () => {
+    const { url, acceptLanguage } = buildAligroSearchRequest('boeuf', { language: 'fr' });
+    expect(url).toContain('/recherche');
+    expect(url).not.toContain('/de/');
+    expect(acceptLanguage).toMatch(/^fr-CH/);
+  });
+
+  it('falls back to French for Italian and English (Aligro has no /it/ search)', () => {
+    for (const language of ['it', 'en'] as const) {
+      const { url, acceptLanguage } = buildAligroSearchRequest('x', { language });
+      expect(url).toContain('/recherche');
+      expect(url).not.toContain('/it/');
+      expect(acceptLanguage).toMatch(/^fr-CH/);
+    }
+  });
+
+  it('defaults to French when no language is given', () => {
+    expect(buildAligroSearchRequest('x').url).toContain('/recherche');
+  });
+
+  it('carries nextWeek and page params, and omits page for page 1', () => {
+    expect(buildAligroSearchRequest('x', { nextWeek: true }).url).toContain('nextWeek=true');
+    expect(buildAligroSearchRequest('x', { page: 2 }).url).toContain('page=2');
+    expect(buildAligroSearchRequest('x', { page: 1 }).url).not.toContain('page=');
+  });
+});
+
+const bilingualArticle = {
+  sKU: '60579-KG',
+  translations: {
+    de: { description: 'Rinds-Fleisch z. Schnetzeln min. Gastro', origin: 'aus der Schweiz' },
+    fr: { description: 'Viande de Boeuf pour Emincer', origin: 'de Suisse' },
+  },
+  quantityLabelForUnitPrice: 'kg',
+  article: {
+    articleGroup: { code: 1110, translations: { de: { wording: 'Rindfleisch frisch' }, fr: { wording: 'Boeuf frais' } } },
+  },
+  mainArticleDetailPrice: { salesPriceTTC: 30, discountPriceTTC: 24.5, unitPrice: 24.5, discountRatePrivate: 0.18 },
+};
+
+describe('aligro localized normalize', () => {
+  it('reads the German translation block when lang=de', () => {
+    const p = normalizeProduct(bilingualArticle, 'de')!;
+    expect(p.name).toBe('Rinds-Fleisch z. Schnetzeln min. Gastro');
+    expect(p.category).toEqual(['Rindfleisch frisch']);
+    expect(p.tags).toContain('swiss-made'); // "aus der Schweiz" still maps
+  });
+
+  it('reads the French block when lang=fr (and by default)', () => {
+    expect(normalizeProduct(bilingualArticle, 'fr')!.name).toBe('Viande de Boeuf pour Emincer');
+    expect(normalizeProduct(bilingualArticle)!.name).toBe('Viande de Boeuf pour Emincer');
+    expect(normalizeProduct(bilingualArticle, 'fr')!.category).toEqual(['Boeuf frais']);
+  });
+
+  it('falls back to French when the requested language is missing on the article', () => {
+    const frOnly = {
+      ...bilingualArticle,
+      translations: { fr: { description: 'Poulet fermier' } },
+      article: { articleGroup: { code: 7, translations: { fr: { wording: 'Volaille' } } } },
+    };
+    const p = normalizeProduct(frOnly, 'de')!;
+    expect(p.name).toBe('Poulet fermier');
+    expect(p.category).toEqual(['Volaille']);
+  });
+
+  it('localizes promotions too', () => {
+    expect(normalizePromotion(bilingualArticle, 'de')!.productName).toBe('Rinds-Fleisch z. Schnetzeln min. Gastro');
+    expect(normalizePromotion(bilingualArticle, 'fr')!.productName).toBe('Viande de Boeuf pour Emincer');
+  });
+});
+
+describe('aligro DE fixture', () => {
+  // Read at module scope (not inside a try/catch that swallows a missing file):
+  // this fixture is committed and the German normalization is the whole point of
+  // the feature, so its absence must fail loudly, never pass as a silent no-op.
+  const container = JSON.parse(readFileSync('tests/fixtures/aligro/search-de-rindfleisch.json', 'utf8'));
+  const items: any[] = container.items ?? [];
+
+  it('normalizes real German search results with German product names', () => {
+    expect(items.length).toBeGreaterThan(0);
+    const products = items.map((a) => normalizeProduct(a, 'de')).filter((p) => p !== null);
+    expect(products.length).toBeGreaterThan(0);
+    for (const p of products) {
+      expect(p!.chain).toBe('aligro');
+      expect(p!.price.current).toBeGreaterThan(0);
+      const de = items.find((a) => (a.sKU ?? String(a.id)) === p!.id)?.translations?.de?.description;
+      if (de) expect(p!.name).toBe(de);
+    }
+  });
+});
+
+// The redirect guard is the robustness core of the German path: without an
+// Accept-Language the site redirects /de/suche to /actions and would otherwise
+// return the whole promo catalogue instead of the query. Stub fetch (repo
+// convention, see util/http.test.ts) to drive res.url both ways.
+function htmlResponse(html: string, url: string): Response {
+  return { ok: true, status: 200, url, text: async () => html } as unknown as Response;
+}
+
+describe('aligro aligroSearchRaw (redirect guard)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('throws language_redirect when the German path is redirected to /actions', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse('<html></html>', 'https://www.aligro.ch/actions')));
+    await expect(aligroSearchRaw('rindfleisch', { language: 'de' })).rejects.toThrow(/language_redirect/);
+  });
+
+  it('parses the island when the German path is preserved', async () => {
+    const island = { current_page_number: 1, items_per_page: 48, total_items: 1, items: [] };
+    const html = `<articles-pagination pagination="${JSON.stringify(island).replace(/"/g, '&quot;')}"></articles-pagination>`;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse(html, 'https://www.aligro.ch/de/suche?q=rindfleisch')));
+    const raw = (await aligroSearchRaw('rindfleisch', { language: 'de' })) as any;
+    expect(raw.total_items).toBe(1);
+  });
+
+  it('does not apply the guard to French (root /recherche is expected)', async () => {
+    const island = { total_items: 0, items: [] };
+    const html = `<articles-pagination pagination="${JSON.stringify(island).replace(/"/g, '&quot;')}"></articles-pagination>`;
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(htmlResponse(html, 'https://www.aligro.ch/recherche?q=boeuf')));
+    const raw = (await aligroSearchRaw('boeuf', { language: 'fr' })) as any;
+    expect(raw.total_items).toBe(0);
   });
 });

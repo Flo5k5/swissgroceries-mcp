@@ -4,7 +4,7 @@ import type {
   SearchQuery, StoreQuery, PromotionQuery,
 } from '../types.js';
 import { aligroSearchRaw } from './client.js';
-import { normalizeProduct, normalizePromotion } from './normalize.js';
+import { normalizeProduct, normalizePromotion, type AligroLang } from './normalize.js';
 import { ALIGRO_STORES } from './markets.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
@@ -46,14 +46,16 @@ export class AligroAdapter implements StoreAdapter {
 
   async searchProducts(q: SearchQuery): Promise<AdapterResult<NormalizedProduct[]>> {
     try {
-      const raw = await aligroSearchRaw(q.query, { page: 1 });
+      // Aligro serves French and German; other languages fall back to French.
+      const lang: AligroLang = q.language === 'de' ? 'de' : 'fr';
+      const raw = await aligroSearchRaw(q.query, { page: 1, language: lang });
       const parsed = AligroSearchContainerSchema.safeParse(raw);
       if (!parsed.success) {
         return err({ code: 'schema_mismatch', sample: JSON.stringify(raw).slice(0, 500) });
       }
       const limit = q.limit ?? 24;
       const items = (parsed.data.items ?? [])
-        .map(normalizeProduct)
+        .map((a) => normalizeProduct(a, lang))
         .filter((p): p is NormalizedProduct => p !== null)
         .slice(0, limit);
       return ok(items);
@@ -81,13 +83,14 @@ export class AligroAdapter implements StoreAdapter {
       if (!q.query || !q.query.trim()) {
         return err({ code: 'unavailable', reason: 'Aligro promotions require a search keyword' });
       }
-      const raw = await aligroSearchRaw(q.query, { page: 1 });
+      const lang: AligroLang = q.language === 'de' ? 'de' : 'fr';
+      const raw = await aligroSearchRaw(q.query, { page: 1, language: lang });
       const parsed = AligroSearchContainerSchema.safeParse(raw);
       if (!parsed.success) {
         return err({ code: 'schema_mismatch', sample: JSON.stringify(raw).slice(0, 500) });
       }
       const promos = (parsed.data.items ?? [])
-        .map(normalizePromotion)
+        .map((a) => normalizePromotion(a, lang))
         .filter((p): p is NormalizedPromotion => p !== null);
       return ok(promos);
     } catch (e) {

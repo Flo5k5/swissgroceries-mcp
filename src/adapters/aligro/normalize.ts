@@ -46,12 +46,32 @@ function pickUrl(a: AligroArticle): string | undefined {
   return self.startsWith('http') ? self : BASE + self;
 }
 
-function fr(a: AligroArticle) {
-  return a.translations?.fr ?? {};
+/** Aligro content language. Only French and German are published; other request
+ *  languages resolve to French upstream (see AligroSearchOpts.language). */
+export type AligroLang = 'de' | 'fr';
+
+/** Read the requested language block, overlaying it on French FIELD BY FIELD:
+ *  the search path decides which language is populated, but an individual field
+ *  can still be null in that block while French carries it, so a per-field
+ *  fallback keeps a partially-translated article from losing its name / size /
+ *  origin. */
+function tr(a: AligroArticle, lang: AligroLang) {
+  const fr = a.translations?.fr ?? {};
+  const loc = lang === 'fr' ? undefined : a.translations?.[lang];
+  if (!loc) return fr;
+  return {
+    description: loc.description ?? fr.description,
+    advertisingText: loc.advertisingText ?? fr.advertisingText,
+    brand: loc.brand ?? fr.brand,
+    origin: loc.origin ?? fr.origin,
+    weightVolume: loc.weightVolume ?? fr.weightVolume,
+    quantityLabel: loc.quantityLabel ?? fr.quantityLabel,
+  };
 }
 
-function group(a: AligroArticle): string | undefined {
-  return a.article?.articleGroup?.translations?.fr?.wording ?? undefined;
+function group(a: AligroArticle, lang: AligroLang): string | undefined {
+  const g = a.article?.articleGroup?.translations;
+  return g?.[lang]?.wording ?? g?.fr?.wording ?? undefined;
 }
 
 /**
@@ -61,14 +81,14 @@ function group(a: AligroArticle): string | undefined {
  * (out-of-action) articles and the adapter drops them. That is the honest
  * consequence of Aligro not exposing regular prices online.
  */
-export function normalizeProduct(a: AligroArticle): NormalizedProduct | null {
+export function normalizeProduct(a: AligroArticle, lang: AligroLang = 'fr'): NormalizedProduct | null {
   const p = a.mainArticleDetailPrice;
   if (!p || p.discountPriceTTC == null) return null;
 
-  const f = fr(a);
+  const f = tr(a, lang);
   const name = f.description ?? f.advertisingText ?? '';
   const size = parseSize(f.weightVolume) ?? parseSize(f.quantityLabel);
-  const g = group(a);
+  const g = group(a, lang);
 
   const product: NormalizedProduct = {
     chain: 'aligro',
@@ -100,10 +120,10 @@ export function normalizeProduct(a: AligroArticle): NormalizedProduct | null {
   return product;
 }
 
-export function normalizePromotion(a: AligroArticle): NormalizedPromotion | null {
+export function normalizePromotion(a: AligroArticle, lang: AligroLang = 'fr'): NormalizedPromotion | null {
   const p = a.mainArticleDetailPrice;
   if (!p || p.discountPriceTTC == null) return null;
-  const f = fr(a);
+  const f = tr(a, lang);
   const size = parseSize(f.weightVolume) ?? parseSize(f.quantityLabel);
   return {
     chain: 'aligro',
