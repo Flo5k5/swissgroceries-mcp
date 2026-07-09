@@ -6,6 +6,7 @@ import type {
 import { volgshopFetch } from './client.js';
 import { normalizeProduct, normalizePromotion } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
+import { catalogLanguage } from '../../services/language.js';
 import { VolgshopSearchResponseSchema } from './schemas.js';
 
 function classify(e: unknown): AdapterError {
@@ -31,7 +32,7 @@ export class VolgshopAdapter implements StoreAdapter {
       const limit = q.limit ?? 16;
       const offset = q.offset ?? 0;
       const page = Math.floor(offset / limit) + 1;
-      const lang = q.language === 'fr' ? 'fr' : q.language === 'it' ? 'it' : 'de';
+      const lang = catalogLanguage(q.language);
       const r = await volgshopFetch('/wp-json/wc/store/v1/products', {
         search: q.query,
         per_page: limit,
@@ -47,9 +48,9 @@ export class VolgshopAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
-      const r = await volgshopFetch(`/wp-json/wc/store/v1/products/${encodeURIComponent(id)}`);
+      const r = await volgshopFetch(`/wp-json/wc/store/v1/products/${encodeURIComponent(id)}`, {}, false, catalogLanguage(language));
       // Single-product endpoint returns a single object (not array).
       return ok(r ? normalizeProduct(r) : null);
     } catch (e) {
@@ -66,12 +67,13 @@ export class VolgshopAdapter implements StoreAdapter {
 
   async getPromotions(q: PromotionQuery): Promise<AdapterResult<NormalizedPromotion[]>> {
     try {
-      // Store API supports `on_sale=true` filter natively.
+      // Store API supports `on_sale=true` filter natively. Language is passed for
+      // consistency, though this WooCommerce API is known to ignore the locale.
       const r = await volgshopFetch('/wp-json/wc/store/v1/products', {
         search: q.query ?? '',
         on_sale: 'true',
         per_page: 60,
-      });
+      }, false, catalogLanguage(q.language));
       const list = Array.isArray(r) ? r : [];
       return ok(list.map(normalizePromotion));
     } catch (e) {

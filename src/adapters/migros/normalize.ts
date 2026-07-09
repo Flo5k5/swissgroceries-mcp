@@ -20,7 +20,7 @@
 //   { items: [{id, type},...], numberOfItems, startDate, endDate }
 //   Items are IDs only — full data requires separate product detail calls.
 
-import type { NormalizedProduct, NormalizedStore, NormalizedPromotion, Nutrition, Unit } from '../types.js';
+import type { NormalizedProduct, NormalizedStore, Nutrition, Unit } from '../types.js';
 import { computeUnitPrice } from '../../util/unit-price.js';
 import { annotateMultipack } from '../../util/multipack.js';
 import {
@@ -331,53 +331,5 @@ export function normalizeStore(raw: MigrosStoreRaw): NormalizedStore {
       lat: raw.location?.latitude ?? 0,
       lng: raw.location?.longitude ?? 0,
     },
-  };
-}
-
-interface MigrosPromotionRaw {
-  // Full-product variant (when promotion comes from product details)
-  uid?: string;
-  migrosId?: string;
-  name?: string;
-  offer?: { price?: { effectiveValue?: number; advertisedValue?: number } };
-  promotion?: { startsAt?: string; endsAt?: string; description?: string };
-
-  // Promotion-stub variant (when from getProductPromotionSearch)
-  id?: string;
-  type?: string;
-  startDate?: string;
-  endDate?: string;
-  description?: string;
-  price?: { value?: number; original?: number }; // legacy fallback
-  validFrom?: string;
-  validUntil?: string;
-}
-
-// Promotions from getProductPromotionSearch return item IDs only (not full product data).
-// { items: [{id, type},...], numberOfItems, startDate, endDate }
-// We expose them as lightweight stubs; callers needing full detail should call getProduct().
-export function normalizePromotion(raw: MigrosPromotionRaw): NormalizedPromotion {
-  // Full product promotion (if fetched via product detail, has offer.promotion)
-  if (raw.uid !== undefined || raw.migrosId !== undefined) {
-    return {
-      chain: 'migros',
-      productId: raw.migrosId ?? String(raw.uid ?? ''),
-      productName: raw.name ?? '',
-      price: raw.offer?.price?.effectiveValue !== undefined
-        ? { current: raw.offer.price.effectiveValue, regular: raw.offer.price.advertisedValue, currency: 'CHF' }
-        : undefined,
-      validFrom: raw.promotion?.startsAt ?? raw.validFrom,
-      validUntil: raw.promotion?.endsAt ?? raw.validUntil,
-      description: raw.promotion?.description ?? raw.description,
-    };
-  }
-  // Promotion search item stub (only id/type)
-  return {
-    chain: 'migros',
-    productId: String(raw.id ?? ''),
-    productName: '',
-    validFrom: raw.startDate,
-    validUntil: raw.endDate,
-    description: raw.type,
   };
 }

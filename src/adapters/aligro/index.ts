@@ -64,7 +64,10 @@ export class AligroAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(_id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(
+    _id: string,
+    _language?: 'de' | 'fr' | 'it' | 'en',
+  ): Promise<AdapterResult<NormalizedProduct | null>> {
     // Aligro has no per-SKU JSON detail endpoint carrying a price.
     return ok(null);
   }

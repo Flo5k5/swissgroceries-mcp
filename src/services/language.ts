@@ -6,6 +6,17 @@
 export type SwissLanguage = 'de' | 'fr' | 'it';
 
 /**
+ * Collapse a request language onto a Swiss catalogue language. The query types
+ * allow 'en' (a user may write their search in English), but no chain ships an
+ * English catalogue, so it — like an unspecified language — falls back to
+ * German, the national plurality. Centralizes the `fr/it/else→de` mapping that
+ * every adapter would otherwise repeat inline.
+ */
+export function catalogLanguage(language?: 'de' | 'fr' | 'it' | 'en'): SwissLanguage {
+  return language === 'fr' ? 'fr' : language === 'it' ? 'it' : 'de';
+}
+
+/**
  * Best-effort mapping from a Swiss location to the language its region shops in,
  * used to query each chain's catalogue in the right language when the caller
  * doesn't specify one. This is a coarse heuristic, not a cantonal boundary map:

@@ -4,9 +4,10 @@ import type {
   SearchQuery, StoreQuery, PromotionQuery, GeoPoint,
 } from '../types.js';
 import { coopFetch } from './client.js';
-import { normalizeProduct, normalizeStore, normalizePromotion } from './normalize.js';
+import { normalizeProduct, normalizeStore } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
+import { catalogLanguage } from '../../services/language.js';
 import { CoopSearchResponseSchema } from './schemas.js';
 
 // Returns the upcoming Sunday at 23:59:59 in Europe/Zurich as an ISO string.
@@ -51,7 +52,7 @@ export class CoopAdapter implements StoreAdapter {
       const currentPage = Math.floor(offset / pageSize);
       const r: any = await coopFetch(`/products/search/${encodeURIComponent(q.query)}`, {
         query: { currentPage, pageSize, query: 'availableOnline:false' },
-        language: q.language ?? 'de',
+        language: catalogLanguage(q.language),
       });
       const parsed = CoopSearchResponseSchema.safeParse(r);
       if (!parsed.success) {
@@ -65,9 +66,9 @@ export class CoopAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
-      const r: any = await coopFetch(`/products/${encodeURIComponent(id)}`, { language: 'de' });
+      const r: any = await coopFetch(`/products/${encodeURIComponent(id)}`, { language: catalogLanguage(language) });
       return ok(r ? normalizeProduct(r) : null);
     } catch (e) {
       const msg = e instanceof Error ? e.message : '';
@@ -109,7 +110,7 @@ export class CoopAdapter implements StoreAdapter {
           try {
             const r: any = await coopFetch('/products/category/m_1011', {
               query: { currentPage: i, pageSize: 100, query: 'availableOnline:false' },
-              language: q.language ?? 'de',
+              language: catalogLanguage(q.language),
             });
             return (r?.products ?? []) as any[];
           } catch {

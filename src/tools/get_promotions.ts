@@ -15,6 +15,9 @@ export const getPromotionsSchema = z.object({
   storeIds: z.array(z.string())
     .optional()
     .describe('Restrict to promotions valid at these store IDs (chain-specific). Obtain store IDs from find_stores.'),
+  language: z.enum(['de', 'fr', 'it'])
+    .optional()
+    .describe('Catalogue language for the promotion names (Swiss official: de, fr, it). Defaults to German per chain. Some chains only publish their flyer in German and ignore this.'),
 }).describe('List current promotional deals across Swiss grocery chains. Supports keyword search and filtering by chain, store, or expiry window. Use for "what is on sale?" or "any deals on pasta this week?" queries.');
 
 export type GetPromotionsInput = z.infer<typeof getPromotionsSchema>;
@@ -30,6 +33,7 @@ export async function getPromotionsHandler(
         query: input.query,
         endingWithinDays: input.endingWithinDays,
         storeIds: input.storeIds,
+        language: input.language,
       });
       return r.ok ? r.data : [];
     }),

@@ -224,7 +224,9 @@ export interface StoreAdapter {
   readonly capabilities: AdapterCapabilities;
 
   searchProducts(q: SearchQuery): Promise<AdapterResult<NormalizedProduct[]>>;
-  getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>>;
+  /** `language` is the catalogue language for the returned detail; chains that
+   *  only publish in German ignore it. Defaults to German when omitted. */
+  getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>>;
   searchStores(q: StoreQuery): Promise<AdapterResult<NormalizedStore[]>>;
   getPromotions(q: PromotionQuery): Promise<AdapterResult<NormalizedPromotion[]>>;
   findStoresWithStock?(productId: string, near?: GeoPoint): Promise<AdapterResult<StockResult[]>>;

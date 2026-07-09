@@ -37,4 +37,29 @@ describe('simple tools', () => {
     const out = await findStockHandler(r, { chain: 'migros', productId: '1' });
     expect(Array.isArray(out)).toBe(true);
   });
+
+  it('get_product forwards the requested language to the adapter', async () => {
+    let seen: string | undefined = 'UNSET';
+    const r = new AdapterRegistry();
+    r.register({
+      ...full('coop'),
+      async getProduct(id, language) {
+        seen = language;
+        return { ok: true, data: { chain: 'coop', id, name: 'p', price: { current: 1, currency: 'CHF' }, tags: [] } };
+      },
+    });
+    await getProductHandler(r, { chain: 'coop', id: '1', language: 'fr' });
+    expect(seen).toBe('fr');
+  });
+
+  it('get_promotions forwards the requested language to each adapter', async () => {
+    let seen: string | undefined = 'UNSET';
+    const r = new AdapterRegistry();
+    r.register({
+      ...full('coop'),
+      async getPromotions(q) { seen = q.language; return { ok: true, data: [] }; },
+    });
+    await getPromotionsHandler(r, { language: 'it' });
+    expect(seen).toBe('it');
+  });
 });

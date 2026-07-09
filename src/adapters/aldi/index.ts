@@ -7,6 +7,7 @@ import { aldiFetch, ALDI_DEFAULT_SERVICE_POINT } from './client.js';
 import { normalizeProduct, normalizeStore, normalizePromotion } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
+import { catalogLanguage } from '../../services/language.js';
 import { AldiSearchResponseSchema } from './schemas.js';
 
 const ALDI_VALID_LIMITS = [12, 16, 24, 30, 32, 48, 60] as const;
@@ -42,7 +43,7 @@ export class AldiAdapter implements StoreAdapter {
       const servicePoint = q.storeIds?.[0] ?? ALDI_DEFAULT_SERVICE_POINT;
       const requested = q.limit ?? 16;
       const offset = q.offset ?? 0;
-      const lang = q.language === 'fr' ? 'fr' : q.language === 'it' ? 'it' : 'de';
+      const lang = catalogLanguage(q.language);
       const r = await aldiFetch('/v3/product-search', {
         q: q.query,
         servicePoint,
@@ -62,9 +63,9 @@ export class AldiAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
-      const r = await aldiFetch(`/v2/products/${encodeURIComponent(id)}`);
+      const r = await aldiFetch(`/v2/products/${encodeURIComponent(id)}`, {}, false, catalogLanguage(language));
       // Product detail wraps in `data`
       const raw = r.data ?? r;
       return ok(raw ? normalizeProduct(raw) : null);
@@ -105,7 +106,7 @@ export class AldiAdapter implements StoreAdapter {
         onlyPromotion: 'true',
         offset: 0,
         limit: snapAldiLimit(50),
-      });
+      }, false, catalogLanguage(q.language));
       const list = (r.data ?? r.products ?? []) as any[];
       let promos = list.map(normalizePromotion);
       if (q.endingWithinDays !== undefined) {

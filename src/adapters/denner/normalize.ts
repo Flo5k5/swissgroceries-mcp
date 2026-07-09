@@ -145,13 +145,9 @@ interface DennerPromotionRaw {
   [key: string]: unknown;
 }
 
-export function normalizePromotion(raw: DennerPromotionRaw): NormalizedPromotion {
-  const productName = typeof raw.title === 'string'
-    ? raw.title
-    : (raw.title?.de ?? raw.title?.fr ?? raw.title?.it ?? '');
-  const descText = typeof raw.description === 'string'
-    ? raw.description
-    : (raw.description?.de ?? raw.description?.fr ?? raw.description?.it ?? '');
+export function normalizePromotion(raw: DennerPromotionRaw, language?: 'de' | 'fr' | 'it'): NormalizedPromotion {
+  const productName = pickLang(raw.title, language);
+  const descText = pickLang(raw.description, language);
   const current = raw.priceOverride ?? raw.priceDiscount;
   const regular = raw.priceOrigin && raw.priceOrigin > 0 ? raw.priceOrigin : undefined;
   return {

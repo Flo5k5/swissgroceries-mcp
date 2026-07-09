@@ -15,7 +15,8 @@ export async function aldiFetch(
   }
   return httpJson(url.toString(), {
     // Language is part of the cache key: a French request must not be served a
-    // cached German response. Best-effort — the API may ignore the locale.
+    // cached German response. Verified live: `Accept-Language: fr_CH` returns the
+    // French catalogue (a German term under fr_CH yields no results).
     cacheKey: noCache ? undefined : `aldi:${language}:${url.toString()}`,
     init: {
       headers: {

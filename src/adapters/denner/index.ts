@@ -7,6 +7,7 @@ import { makeDennerClient, type DennerClient } from './client.js';
 import { normalizeProduct, normalizeStore, normalizePromotion, allLangs } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
+import { catalogLanguage } from '../../services/language.js';
 import { DennerContentResponseSchema } from './schemas.js';
 
 function classify(e: unknown): AdapterError {
@@ -59,7 +60,7 @@ export class DennerAdapter implements StoreAdapter {
       const { products } = await this.loadContent();
       const needle = q.query.toLowerCase();
       const offset = q.offset ?? 0;
-      const lang = q.language === 'fr' ? 'fr' : q.language === 'it' ? 'it' : 'de';
+      const lang = catalogLanguage(q.language);
       // Match the query against every language of the title so a French query
       // finds a product via its French title even though our default output
       // language is German.
@@ -72,11 +73,11 @@ export class DennerAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
       const { products } = await this.loadContent();
       const found = products.find((p: any) => String(p.id) === id);
-      return ok(found ? normalizeProduct(found) : null);
+      return ok(found ? normalizeProduct(found, catalogLanguage(language)) : null);
     } catch (e) {
       return err(classify(e));
     }
@@ -96,7 +97,8 @@ export class DennerAdapter implements StoreAdapter {
   async getPromotions(q: PromotionQuery): Promise<AdapterResult<NormalizedPromotion[]>> {
     try {
       const { products } = await this.loadContent();
-      let promos = products.map(normalizePromotion);
+      const lang = catalogLanguage(q.language);
+      let promos = products.map((p) => normalizePromotion(p, lang));
       if (q.query) {
         const needle = q.query.toLowerCase();
         promos = promos.filter((p) => p.productName.toLowerCase().includes(needle));

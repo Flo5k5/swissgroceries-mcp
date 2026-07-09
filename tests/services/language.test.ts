@@ -1,5 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { inferLanguage } from '../../src/services/language.js';
+import { inferLanguage, catalogLanguage } from '../../src/services/language.js';
+
+describe('catalogLanguage', () => {
+  it('passes through the three Swiss catalogue languages', () => {
+    expect(catalogLanguage('de')).toBe('de');
+    expect(catalogLanguage('fr')).toBe('fr');
+    expect(catalogLanguage('it')).toBe('it');
+  });
+  it('collapses English to German (no English catalogue exists)', () => {
+    expect(catalogLanguage('en')).toBe('de');
+  });
+  it('defaults to German when unspecified', () => {
+    expect(catalogLanguage(undefined)).toBe('de');
+  });
+});
 
 describe('inferLanguage', () => {
   it('maps Romandie ZIPs to French', () => {

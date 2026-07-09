@@ -1,4 +1,4 @@
-import type { NormalizedProduct, NormalizedStore, NormalizedPromotion, Nutrition, Unit } from '../types.js';
+import type { NormalizedProduct, NormalizedStore, Nutrition, Unit } from '../types.js';
 import { computeUnitPrice } from '../../util/unit-price.js';
 import { annotateMultipack } from '../../util/multipack.js';
 import { sizeFromName } from '../../util/size-from-name.js';
@@ -291,35 +291,5 @@ export function normalizeStore(raw: CoopStoreRaw): NormalizedStore {
       lat: raw.geoPoint?.latitude ?? 0,
       lng: raw.geoPoint?.longitude ?? 0,
     },
-  };
-}
-
-// Coop promotions endpoint returns near-empty response in practice.
-// This shape is speculative for future compatibility.
-interface CoopPromotionRaw {
-  code?: string;
-  name?: string;
-  title?: string;
-  price?: { value?: number };
-  oldPrice?: { value?: number };
-  originalPrice?: { value?: number };
-  startDate?: string;
-  endDate?: string;
-  promotionEndDate?: string;
-  description?: string;
-}
-
-export function normalizePromotion(raw: CoopPromotionRaw): NormalizedPromotion {
-  const regular = raw.oldPrice?.value ?? raw.originalPrice?.value;
-  return {
-    chain: 'coop',
-    productId: raw.code,
-    productName: raw.name ?? raw.title ?? '',
-    price: raw.price?.value !== undefined
-      ? { current: raw.price.value, regular, currency: 'CHF' }
-      : undefined,
-    validFrom: raw.startDate,
-    validUntil: raw.endDate ?? raw.promotionEndDate,
-    description: raw.description,
   };
 }

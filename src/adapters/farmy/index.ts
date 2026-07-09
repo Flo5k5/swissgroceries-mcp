@@ -6,6 +6,7 @@ import type {
 import { farmyFetch } from './client.js';
 import { normalizeProduct, normalizePromotion } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
+import { catalogLanguage } from '../../services/language.js';
 import { FarmySearchResponseSchema } from './schemas.js';
 
 function classify(e: unknown): AdapterError {
@@ -31,7 +32,7 @@ export class FarmyAdapter implements StoreAdapter {
       const limit = q.limit ?? 16;
       const offset = q.offset ?? 0;
       const page = Math.floor(offset / limit) + 1;
-      const lang = q.language === 'fr' ? 'fr' : q.language === 'it' ? 'it' : 'de';
+      const lang = catalogLanguage(q.language);
       const r = await farmyFetch('/api/products', {
         keywords: q.query,
         per_page: limit,
@@ -48,10 +49,10 @@ export class FarmyAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
       // Farmy has no documented per-product endpoint; refetch via id filter.
-      const r = await farmyFetch('/api/products', { ids: id, per_page: 1 });
+      const r = await farmyFetch('/api/products', { ids: id, per_page: 1 }, false, catalogLanguage(language));
       const list = (r.products ?? []) as any[];
       const match = list.find((p) => String(p.id) === id) ?? list[0];
       return ok(match ? normalizeProduct(match) : null);
@@ -74,7 +75,7 @@ export class FarmyAdapter implements StoreAdapter {
       const r = await farmyFetch('/api/products', {
         keywords: q.query ?? '',
         per_page: 60,
-      });
+      }, false, catalogLanguage(q.language));
       const list = (r.products ?? []) as any[];
       const onSale = list.filter((p) => {
         const so = p.strikeout_price;

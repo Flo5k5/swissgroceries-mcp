@@ -101,7 +101,13 @@ export class LidlAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(
+    id: string,
+    _language?: 'de' | 'fr' | 'it' | 'en',
+  ): Promise<AdapterResult<NormalizedProduct | null>> {
+    // German-only: product detail comes from the lidlplus.com leaflet API, which
+    // has no locale parameter. Localized data is search-only (the web storefront
+    // API); `_language` is accepted for interface parity but can't be honoured.
     try {
       const r = await lidlFetch('digital-leaflet.lidlplus.com', `/api/v1/CH/products/${encodeURIComponent(id)}`);
       return ok(r ? normalizeProduct(r) : null);
@@ -135,6 +141,10 @@ export class LidlAdapter implements StoreAdapter {
   }
 
   async getPromotions(q: PromotionQuery): Promise<AdapterResult<NormalizedPromotion[]>> {
+    // NOTE: German-only. Promotions come from the lidlplus.com digital-leaflet
+    // API, which serves the weekly flyer in German with no locale parameter — so
+    // q.language can't be honoured here. Localized results are search-only (the
+    // web storefront API); the flyer would need a different endpoint to localize.
     try {
       await this.loadCampaigns();
       let promos = (this.cache.products ?? []).map(normalizePromotion);

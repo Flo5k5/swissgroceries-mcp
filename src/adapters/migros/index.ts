@@ -30,10 +30,11 @@ import type {
 // regions, e.g. "1" (Aare), "3" (Luzern), etc.
 const MIGROS_REGION_ID: string = process.env.SWISSGROCERIES_MIGROS_REGION_ID || '2';
 import { logger } from '../../util/log.js';
-import { normalizeProduct, normalizeStore, normalizePromotion } from './normalize.js';
+import { normalizeProduct, normalizeStore } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { MigrosProductDetailsResponseSchema } from './schemas.js';
 import { haversineKm } from '../../util/haversine.js';
+import { catalogLanguage } from '../../services/language.js';
 
 function classifyError(e: unknown): AdapterError {
   const msg = e instanceof Error ? e.message : String(e);
@@ -101,7 +102,7 @@ export class MigrosAdapter implements StoreAdapter {
     try {
       const r = await this.withAuthRetry(() => this.api.products.productSearch.searchProduct({
         query: q.query,
-        language: q.language ?? 'de',
+        language: catalogLanguage(q.language),
         regionId: MIGROS_REGION_ID,
       } as any));
       // r = { productIds: number[], numberOfProducts: number, ... }
@@ -109,7 +110,7 @@ export class MigrosAdapter implements StoreAdapter {
       if (productIds.length === 0) return ok([]);
       const offset = q.offset ?? 0;
       const uids = productIds.slice(offset, offset + (q.limit ?? 20)).map(String);
-      const det = await this.withAuthRetry(() => this.api.products.productDisplay.getProductDetails({ uids, language: q.language ?? 'de', region: MIGROS_REGION_ID } as any));
+      const det = await this.withAuthRetry(() => this.api.products.productDisplay.getProductDetails({ uids, language: catalogLanguage(q.language), region: MIGROS_REGION_ID } as any));
       // det = {"0": product, "1": product, ...}
       const parsed = MigrosProductDetailsResponseSchema.safeParse(det);
       if (!parsed.success) {
@@ -122,10 +123,10 @@ export class MigrosAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
       // id is a uid (numeric string)
-      const r = await this.withAuthRetry(() => this.api.products.productDisplay.getProductDetails({ uids: [id], language: 'de', region: MIGROS_REGION_ID } as any));
+      const r = await this.withAuthRetry(() => this.api.products.productDisplay.getProductDetails({ uids: [id], language: catalogLanguage(language), region: MIGROS_REGION_ID } as any));
       const products = Object.values(r as Record<string, unknown>);
       const first = products[0];
       return ok(first ? normalizeProduct(first) : null);
@@ -155,7 +156,7 @@ export class MigrosAdapter implements StoreAdapter {
     try {
       const r = await this.withAuthRetry(() => this.api.products.productDisplay.getProductPromotionSearch({
         query: q.query ?? '',
-        language: q.language ?? 'de',
+        language: catalogLanguage(q.language),
       } as any));
       // r = { items: [{id, type},...], numberOfItems, startDate, endDate }
       const items = ((r as any).items ?? []) as Array<{ id: number | string; type?: string }>;
@@ -174,7 +175,7 @@ export class MigrosAdapter implements StoreAdapter {
 
       const detailsR: any = await this.api.products.productDisplay.getProductDetails({
         uids: productIds,
-        language: q.language ?? 'de',
+        language: catalogLanguage(q.language),
         region: MIGROS_REGION_ID,
       } as any);
       const products = (Array.isArray(detailsR) ? detailsR : Object.values(detailsR as Record<string, unknown>)) as any[];

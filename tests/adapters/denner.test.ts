@@ -106,6 +106,14 @@ describe('denner normalizePromotion', () => {
     expect(p.productName).toBe('Wein');
   });
 
+  it('localizes the promotion name to the requested language (fallback de→fr→it)', () => {
+    const raw = { id: 'abc', title: { de: 'Wein', fr: 'Vin', it: 'Vino' }, priceDiscount: 9.95 };
+    expect(normalizePromotion(raw as any, 'fr').productName).toBe('Vin');
+    expect(normalizePromotion(raw as any, 'it').productName).toBe('Vino');
+    // Missing target language falls back to German.
+    expect(normalizePromotion({ id: 'x', title: { de: 'Wein' }, priceDiscount: 9.95 } as any, 'fr').productName).toBe('Wein');
+  });
+
   it('uses priceOverride over priceDiscount', () => {
     const raw = {
       id: 'x',

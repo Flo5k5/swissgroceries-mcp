@@ -10,6 +10,7 @@ import {
 } from './normalize.js';
 import { ok, err } from '../../util/adapter-result.js';
 import { haversineKm } from '../../util/haversine.js';
+import { catalogLanguage } from '../../services/language.js';
 import {
   OttosSearchResponseSchema, OttosStoreSearchResponseSchema, OttosStockResponseSchema,
 } from './schemas.js';
@@ -55,7 +56,7 @@ export class OttosAdapter implements StoreAdapter {
         query: `${q.query}:relevance`,
         pageSize: Math.min(limit * 3, 100),
         currentPage,
-        lang: q.language === 'fr' ? 'fr' : q.language === 'it' ? 'it' : 'de',
+        lang: catalogLanguage(q.language),
         curr: 'CHF',
         fields: OTTOS_FIELDS,
       });
@@ -71,11 +72,11 @@ export class OttosAdapter implements StoreAdapter {
     }
   }
 
-  async getProduct(id: string): Promise<AdapterResult<NormalizedProduct | null>> {
+  async getProduct(id: string, language?: 'de' | 'fr' | 'it' | 'en'): Promise<AdapterResult<NormalizedProduct | null>> {
     try {
       const r = await ottosFetch(`/products/${encodeURIComponent(id)}`, {
         fields: 'FULL',
-        lang: 'de',
+        lang: catalogLanguage(language),
         curr: 'CHF',
       });
       return ok(r ? normalizeProduct(r) : null);
@@ -148,7 +149,7 @@ export class OttosAdapter implements StoreAdapter {
       // Issue one request per grocery-adjacent root category and merge,
       // since OCC's category filter can't be OR'd in a single query.
       const roots = ['m_10000', 'm_20000', 'm_30000'];
-      const lang = q.language === 'fr' ? 'fr' : q.language === 'it' ? 'it' : 'de';
+      const lang = catalogLanguage(q.language);
       const text = q.query ?? '';
       const results = await Promise.all(
         roots.map((cat) =>

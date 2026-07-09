@@ -9,6 +9,9 @@ export const getProductSchema = z.object({
     .describe('The grocery chain that owns this product ID.'),
   id: z.string().min(1)
     .describe('Chain-specific product identifier, e.g. Migros cumulus ID or Coop product number. Obtain via search_products.'),
+  language: z.enum(['de', 'fr', 'it'])
+    .optional()
+    .describe('Catalogue language for the product detail (Swiss official: de, fr, it). Defaults to German. A few chains only publish in German and ignore this.'),
 }).describe('Fetch full product details (price, size, tags, promotions) for a specific chain + product ID pair. Use after search_products to drill into a result.');
 
 export type GetProductInput = z.infer<typeof getProductSchema>;
@@ -33,7 +36,7 @@ export async function getProductHandler(
       'Ensure the chain is enabled in the server configuration. For Denner, set the DENNER_JWT env var.',
     );
   }
-  const { result: r, meta } = await withFetchMeta(() => adapter.getProduct(input.id));
+  const { result: r, meta } = await withFetchMeta(() => adapter.getProduct(input.id, input.language));
   if (!r.ok) {
     throw new ToolError(
       r.error.code,
