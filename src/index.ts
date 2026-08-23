@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { z } from 'zod';
-import { defineServer, defineTool, type KitServer } from '@flo5k5/mcp-kit';
+import { defineServer, defineTool, type KitServer } from '@5k5-org/mcp-kit';
 
 import { AdapterRegistry } from './adapters/registry.js';
 import { MigrosAdapter } from './adapters/migros/index.js';

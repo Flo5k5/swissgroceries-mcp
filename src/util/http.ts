@@ -6,5 +6,5 @@
  * behavior is identical, plus 429 Retry-After handling and optional
  * per-request timeout. Env switch renamed: FLO_HTTP_DISABLE_CACHE=1.
  */
-export { httpJson, withFetchMeta, _resetHttpState } from '@flo5k5/http';
-export type { HttpOptions as HttpOpts, FetchMeta } from '@flo5k5/http';
+export { httpJson, withFetchMeta, _resetHttpState } from '@5k5-org/http';
+export type { HttpOptions as HttpOpts, FetchMeta } from '@5k5-org/http';
