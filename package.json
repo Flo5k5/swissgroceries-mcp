@@ -50,7 +50,8 @@
     "bundle:mcpb": "tsx scripts/build-mcpb.ts"
   },
   "dependencies": {
-    "@flo5k5/http": "^0.2.0",
+    "@flo5k5/http": "^0.2.1",
+    "@flo5k5/mcp-kit": "^0.2.2",
     "@modelcontextprotocol/sdk": "^1.12.1",
     "migros-api-wrapper": "^1.1.37",
     "zod": "^3.24.4",

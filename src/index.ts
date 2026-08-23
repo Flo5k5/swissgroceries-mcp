@@ -1,14 +1,6 @@
 #!/usr/bin/env node
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  ListResourcesRequestSchema,
-  ReadResourceRequestSchema,
-  ListPromptsRequestSchema,
-  GetPromptRequestSchema,
-} from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { defineServer, defineTool, type KitServer } from '@flo5k5/mcp-kit';
 
 import { AdapterRegistry } from './adapters/registry.js';
 import { MigrosAdapter } from './adapters/migros/index.js';
@@ -29,10 +21,11 @@ import { findStockHandler, findStockSchema } from './tools/find_stock.js';
 import { planShoppingHandler, planShoppingSchema } from './tools/plan_shopping.js';
 import { healthCheckHandler, healthCheckSchema } from './tools/health_check.js';
 import { ToolError } from './tools/errors.js';
-import { listPrompts, getPrompt } from './prompts.js';
+import { PROMPTS, getPrompt } from './prompts.js';
 import { logger } from './util/log.js';
 
-import { zodToJsonSchema } from 'zod-to-json-schema';
+type ToolHandler = (registry: AdapterRegistry, args: unknown) => Promise<unknown>;
+type ToolSchema = Parameters<typeof defineTool>[0]['input'];
 
 export function buildRegistry(): AdapterRegistry {
   const r = new AdapterRegistry();
@@ -124,105 +117,85 @@ const TOOLS = [
   },
 ] as const;
 
-export async function createServer(registry: AdapterRegistry = buildRegistry()) {
-  const server = new Server(
-    { name: 'swissgroceries-mcp', version: '0.1.0' },
-    { capabilities: { tools: {}, resources: {}, prompts: {} } },
-  );
-
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOLS.map((t) => ({
-      name: t.name,
-      description: t.description,
-      inputSchema: zodToJsonSchema(t.schema),
-    })),
-  }));
-
-  server.setRequestHandler(ListPromptsRequestSchema, async () => ({
-    prompts: listPrompts(),
-  }));
-
-  server.setRequestHandler(GetPromptRequestSchema, async (req) => {
-    const args = (req.params.arguments ?? {}) as Record<string, string | undefined>;
-    return getPrompt(req.params.name, args);
+/**
+ * Build the MCP server on @flo5k5/mcp-kit: tools (typed zod, JSON wrapping,
+ * ToolError → structured isError), prompts and the chains resource via the
+ * kit's escape hatch, stdio + graceful shutdown handled by run().
+ */
+export async function createServer(registry: AdapterRegistry = buildRegistry()): Promise<KitServer> {
+  const server = defineServer({
+    name: 'swissgroceries-mcp',
+    version: '0.9.0',
+    // sg ships its own richer health_check (per-chain probes) — skip the kit's.
+    healthTool: false,
+    tools: TOOLS.map((t) =>
+      defineTool({
+        name: t.name,
+        description: t.description,
+        input: t.schema as ToolSchema,
+        handler: async (input) => {
+          try {
+            return await (t.handler as ToolHandler)(registry, input);
+          } catch (e) {
+            if (e instanceof ToolError) {
+              // Structured payload: the kit serializes error.json as the
+              // isError content ({error, message, hint}) — same shape the
+              // previous hand-rolled server returned.
+              throw Object.assign(new Error(e.message), {
+                json: { error: e.code, message: e.message, hint: e.hint },
+              });
+            }
+            throw e;
+          }
+        },
+      })
+    ),
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async () => ({
-    resources: [
+  // Prompts: one registration per prompt, arguments validated as optional strings.
+  for (const prompt of PROMPTS) {
+    server.mcp.registerPrompt(
+      prompt.name,
       {
-        uri: 'swissgroceries://chains',
-        name: 'Registered chains',
-        description: 'List of currently registered grocery-chain adapters and their capabilities (productSearch, productDetail, storeSearch, promotions, perStoreStock, perStorePricing).',
-        mimeType: 'application/json',
+        description: prompt.description,
+        argsSchema: Object.fromEntries(
+          prompt.arguments.map((arg) => [arg.name, z.string().optional()])
+        ),
       },
-    ],
-  }));
+      async (args: Record<string, string | undefined>) => getPrompt(prompt.name, args)
+    );
+  }
 
-  server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
-    if (req.params.uri !== 'swissgroceries://chains') {
-      throw new Error(`Unknown resource: ${req.params.uri}`);
-    }
-    const chains = registry.list().map((a) => ({
-      chain: a.chain,
-      capabilities: a.capabilities,
-    }));
-    return {
+  server.mcp.registerResource(
+    'chains',
+    'swissgroceries://chains',
+    {
+      description:
+        'List of currently registered grocery-chain adapters and their capabilities (productSearch, productDetail, storeSearch, promotions, perStoreStock, perStorePricing).',
+      mimeType: 'application/json',
+    },
+    async () => ({
       contents: [
         {
           uri: 'swissgroceries://chains',
           mimeType: 'application/json',
-          text: JSON.stringify({ chains }, null, 2),
+          text: JSON.stringify(
+            { chains: registry.list().map((a) => ({ chain: a.chain, capabilities: a.capabilities })) },
+            null,
+            2
+          ),
         },
       ],
-    };
-  });
-
-  server.setRequestHandler(CallToolRequestSchema, async (req) => {
-    const tool = TOOLS.find((t) => t.name === req.params.name);
-    if (!tool) throw new Error(`Unknown tool: ${req.params.name}`);
-    try {
-      const args = tool.schema.parse(req.params.arguments ?? {});
-      const result = await (tool.handler as any)(registry, args);
-      return {
-        content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
-      };
-    } catch (e) {
-      if (e instanceof ToolError) {
-        return {
-          isError: true,
-          content: [{
-            type: 'text',
-            text: JSON.stringify({ error: e.code, message: e.message, hint: e.hint }, null, 2),
-          }],
-        };
-      }
-      throw e;
-    }
-  });
+    })
+  );
 
   return server;
 }
 
 async function main() {
   const server = await createServer();
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await server.run(); // stdio transport, stderr logging, SIGINT/SIGTERM handled
   logger.info('swissgroceries-mcp running on stdio');
-
-  let shuttingDown = false;
-  const shutdown = async (signal: string) => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    logger.info(`Received ${signal}, shutting down...`);
-    try {
-      await server.close();
-    } catch (e) {
-      logger.info('Error during shutdown:', e);
-    }
-    process.exit(0);
-  };
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 // Run main() only when this file is the entry point (not when imported by tests).
